@@ -66,7 +66,8 @@ from ig_collections import (
     remove_assignments_by_source,
 )
 from ingest import ingest_instagram_url, set_client, parse_instagram_url
-import classifier as _classifier
+from agent import is_configured, ping as agent_ping
+import agent
 
 # ── Dry-run flag (set from --dry-run CLI arg in __main__) ───────────────────────
 
@@ -372,7 +373,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
     # ── C) URL only → auto-classify via LLM, or ask user if LLM unavailable ─────
-    if not _classifier.is_configured():
+    if not is_configured():
         # No LLM → prompt upfront rather than silently filing to Inbox
         pending[chat_id] = {"url": url, "name": None, "awaiting": None, "message_id": None}
         colls = await asyncio.to_thread(_get_cached_collections_sync)
@@ -659,7 +660,7 @@ async def main():
     set_client(cl)
 
     # LLM status
-    llm_ok, llm_msg = _classifier.ping()
+    llm_ok, llm_msg = agent_ping()
     print(f"LLM: {'✓' if llm_ok else '✗'} {llm_msg}")
 
     # Telegram

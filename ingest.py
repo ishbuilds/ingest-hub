@@ -22,7 +22,7 @@ from ig_collections import (
     assign_post,
     list_collections,
 )
-import classifier
+import agent
 
 INSTAGRAM_SESSION_ID = os.environ.get("INSTAGRAM_SESSION_ID")
 
@@ -171,31 +171,35 @@ def _dry_run_ingest(
         media_row = build_media_row(media)
         resource_rows = build_resource_rows(media)
 
-        # ── Auto-classify (read-only LLM, can suggest new) ────────────────────────
+        # ── Auto-classify (read-only LLM via LangGraph agent) ────────────────────
         assignments = []
         llm_reasoning = ""
         if auto_classify:
-            candidates = [c for c in list_collections(conn) if not c["is_system"]]
-            result_cls = classifier.classify_text_or_suggest(
-                _media_text(media), [c["name"] for c in candidates]
-            )
-            llm_reasoning = result_cls.get("reasoning", "")
-            name_to_coll = {c["name"]: c for c in candidates}
-            assigned = [name_to_coll[n] for n in result_cls["categories"] if n in name_to_coll]
+            agent.set_dry_run(True)
+            try:
+                event = agent.run_agent({
+                    "url": normalized_url,
+                    "caption": _media_text(media),
+                    "author": getattr(getattr(media, "user", None), "username", None),
+                    "media_type": getattr(media, "media_type", None),
+                })
+            finally:
+                agent.set_dry_run(False)
 
-            # Handle LLM-suggested new collection (simulated in dry-run)
-            new_name = result_cls.get("new_collection")
-            if new_name:
+            llm_reasoning = event.reasoning or ""
+            primary = {
+                "id": event.collection_id,
+                "name": event.collection_name,
+                "slug": None,
+            }
+            assigned = [primary] if event.collection_id else []
+            if event.created_collection:
                 created_coll = True
                 assigned.append({
-                    "id": "(simulated-new)",
-                    "name": new_name,
+                    "id": event.new_collection_id or "(simulated-new)",
+                    "name": event.new_collection_name or "(simulated-new)",
                     "slug": "(simulated)",
                 })
-
-            if not assigned:
-                inbox = get_by_name(conn, "Inbox")
-                assigned = [inbox] if inbox else []
             for c in assigned:
                 assignments.append({
                     "collection_id": c["id"],
@@ -402,45 +406,43 @@ def ingest_instagram_url(
             upsert_resources(conn, post_pk, media)
 
             if auto_classify:
-                # Route via LLM: pick existing or suggest new; Inbox is fallback.
-                candidates = [
-                    c for c in list_collections(conn) if not c["is_system"]
-                ]
-                cls_result = classifier.classify_text_or_suggest(
-                    _media_text(media), [c["name"] for c in candidates]
-                )
-                name_to_coll = {c["name"]: c for c in candidates}
-                assigned = [
-                    name_to_coll[n] for n in cls_result["categories"] if n in name_to_coll
-                ]
+                # LangGraph agent decides existing-or-new; the agent's own
+                # tools perform lookup + create (idempotent). Ingest is then
+                # responsible only for attaching the post (the agent may
+                # have done it too, but assign_post is also idempotent).
+                event = agent.run_agent({
+                    "url": normalized_url,
+                    "caption": _media_text(media),
+                    "author": getattr(getattr(media, "user", None), "username", None),
+                    "media_type": getattr(media, "media_type", None),
+                })
 
-                # LLM suggested a new collection — create it
-                new_name = cls_result.get("new_collection")
-                if new_name:
-                    try:
-                        new_coll = create_collection(conn, new_name)
-                        assigned.append(new_coll)
-                        created_coll = True
-                    except ValueError:
-                        pass  # invalid name, skip
-
-                if not assigned:
-                    inbox = get_by_name(conn, "Inbox")
-                    assigned = [inbox] if inbox else []
-
-                for c in assigned:
-                    assign_post(conn, post_pk, c["id"], AUTO_SOURCE)
-
-                if assigned:
-                    primary = assigned[0]
-                    coll_id = primary["id"]
-                    coll_name = primary["name"]
-                    coll_slug = primary.get("slug")
+                if event.ok and event.collection_id:
+                    coll_id = event.collection_id
+                    coll_name = event.collection_name
+                    coll_slug = None
+                    created_coll = event.created_collection
+                    # Always do the assignment here so ingest owns the
+                    # source='llm_auto' attribution uniformly.
+                    assign_post(conn, post_pk, coll_id, AUTO_SOURCE)
                     with conn.cursor() as cur:
                         cur.execute(
                             "UPDATE ingest_jobs SET collection_id = %s WHERE id = %s",
                             (coll_id, job_id),
                         )
+                else:
+                    # Agent failed or returned no collection — Inbox fallback.
+                    inbox = get_by_name(conn, "Inbox")
+                    if inbox:
+                        coll_id = inbox["id"]
+                        coll_name = inbox["name"]
+                        coll_slug = inbox.get("slug")
+                        assign_post(conn, post_pk, coll_id, AUTO_SOURCE)
+                        with conn.cursor() as cur:
+                            cur.execute(
+                                "UPDATE ingest_jobs SET collection_id = %s WHERE id = %s",
+                                (coll_id, job_id),
+                            )
             elif coll_id:
                 assign_post(conn, post_pk, coll_id, source)
 

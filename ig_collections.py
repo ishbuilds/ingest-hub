@@ -12,16 +12,21 @@ def _slugify(name: str) -> str:
 
 
 def list_collections(conn) -> list[dict]:
-    """Return all collections with post counts, ordered system-first then by name."""
+    """Return all collections with post counts.
+
+    Ordered by recency (last_used_at DESC), system collections pinned to
+    the top as a tiebreaker.
+    """
     with conn.cursor() as cur:
         cur.execute(
             """
             SELECT c.id, c.name, c.slug, c.is_system, c.created_at,
+                   c.last_used_at,
                    COUNT(spc.post_pk) AS post_count
             FROM collections c
             LEFT JOIN saved_post_collections spc ON spc.collection_id = c.id
-            GROUP BY c.id, c.name, c.slug, c.is_system, c.created_at
-            ORDER BY c.is_system DESC, lower(c.name)
+            GROUP BY c.id, c.name, c.slug, c.is_system, c.created_at, c.last_used_at
+            ORDER BY c.is_system DESC, c.last_used_at DESC NULLS LAST, lower(c.name)
             """
         )
         rows = cur.fetchall()
@@ -32,7 +37,8 @@ def list_collections(conn) -> list[dict]:
             "slug": r[2],
             "is_system": r[3],
             "created_at": r[4],
-            "post_count": r[5],
+            "last_used_at": r[5],
+            "post_count": r[6],
         }
         for r in rows
     ]
@@ -41,7 +47,7 @@ def list_collections(conn) -> list[dict]:
 def get_collection(conn, collection_id) -> dict | None:
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT id, name, slug, description, is_system, created_at "
+            "SELECT id, name, slug, description, is_system, created_at, last_used_at "
             "FROM collections WHERE id = %s",
             (collection_id,),
         )
@@ -55,6 +61,7 @@ def get_collection(conn, collection_id) -> dict | None:
         "description": row[3],
         "is_system": row[4],
         "created_at": row[5],
+        "last_used_at": row[6],
     }
 
 
@@ -62,7 +69,7 @@ def get_by_name(conn, name: str) -> dict | None:
     """Case-insensitive lookup on lower(trim(name))."""
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT id, name, slug, description, is_system, created_at "
+            "SELECT id, name, slug, description, is_system, created_at, last_used_at "
             "FROM collections WHERE lower(trim(name)) = lower(trim(%s))",
             (name,),
         )
@@ -76,6 +83,7 @@ def get_by_name(conn, name: str) -> dict | None:
         "description": row[3],
         "is_system": row[4],
         "created_at": row[5],
+        "last_used_at": row[6],
     }
 
 
@@ -110,7 +118,7 @@ def create_collection(conn, name: str, description: str | None = None) -> dict:
             """
             INSERT INTO collections (name, slug, description, is_system)
             VALUES (%s, %s, %s, FALSE)
-            RETURNING id, name, slug, description, is_system, created_at
+            RETURNING id, name, slug, description, is_system, created_at, last_used_at
             """,
             (name, slug, description),
         )
@@ -122,20 +130,34 @@ def create_collection(conn, name: str, description: str | None = None) -> dict:
         "description": row[3],
         "is_system": row[4],
         "created_at": row[5],
+        "last_used_at": row[6],
     }
 
 
-def assign_post(conn, post_pk: int, collection_id, source: str) -> None:
-    """Attach a post to a collection (idempotent via ON CONFLICT DO NOTHING)."""
+def assign_post(conn, post_pk: int, collection_id, source: str) -> bool:
+    """Attach a post to a collection (idempotent via ON CONFLICT DO NOTHING).
+
+    Returns True if the membership was actually inserted, False if it already
+    existed. Touches collections.last_used_at only on a real insert so that
+    re-filing a post doesn't bump a collection's recency.
+    """
     with conn.cursor() as cur:
         cur.execute(
             """
             INSERT INTO saved_post_collections (post_pk, collection_id, source)
             VALUES (%s, %s, %s)
             ON CONFLICT DO NOTHING
+            RETURNING 1
             """,
             (post_pk, collection_id, source),
         )
+        inserted = cur.fetchone() is not None
+        if inserted:
+            cur.execute(
+                "UPDATE collections SET last_used_at = now() WHERE id = %s",
+                (collection_id,),
+            )
+        return inserted
 
 
 def remove_assignments_by_source(conn, post_pk: int, source: str) -> None:

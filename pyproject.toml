@@ -11,4 +11,9 @@ dependencies = [
     "python-telegram-bot>=21",
     "starlette",
     "uvicorn",
+    "langgraph>=0.2",
+    "langchain-core>=0.3",
+    "langchain-openai>=0.2",
+    "langchain-ollama>=0.2",
+    "langsmith>=0.1",
 ]

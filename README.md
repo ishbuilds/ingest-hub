@@ -233,6 +233,55 @@ uv run capture.py --dry-run
 
 In dry-run, Telegram replies are prefixed with `DRY RUN —` and the Change collection button is hidden. The HTTP API accepts `"dry_run": true` per request or inherits the session flag.
 
+## LangGraph agentic classifier
+
+When a Telegram user sends an Instagram URL **without** picking a collection, and when the HTTP `/v1/ingest` endpoint receives a URL with no collection, the request is routed through a small LangGraph `StateGraph` (`agent/` package). The same Python tool functions are also invoked directly by `ingest.py` and the HTTP handler — the agent is one *user* of the tool registry, not a separate persistence layer. Deterministic and non-deterministic flows share one source of truth.
+
+### Graph shape
+
+```
+START → load_context → decide ──(retry?)──→ decide → finalize → END
+                                          └──────────────────────→ finalize
+```
+
+- **`load_context`** — queries Supabase for non-system collections, ordered by `last_used_at DESC`. Recency comes from `assign_post` bumping the column on real inserts only.
+- **`decide`** — LangChain chat model bound with the tool registry. The model can call `lookup_collection_by_name` (verify a name) and `request_create_collection` (persist a new one) inline. Up to `AGENT_MAX_RETRIES` (default 2) on a missing-name validation failure.
+- **`finalize`** — emits the `DecisionEvent` returned to ingest/capture. Falls back to the Inbox collection when the LLM is unconfigured or all retries fail.
+
+### Shared tool registry (`agent/tools.py`)
+
+```python
+list_candidate_collections()      # non-system, recency-ordered
+lookup_collection_by_name(name)   # case-insensitive lookup
+request_create_collection(name)   # idempotent create
+assign_post(post_pk, id, source)  # idempotent attach
+```
+
+Each tool is `@tool`-decorated so it can be invoked by the LLM (tool calling) or directly as a Python function from `ingest.py` and the HTTP handlers. Write tools respect a module-level `DRY_RUN` flag set by `ingest.py --dry-run`, returning simulated responses instead of touching the DB.
+
+### Talking-points cheat sheet (for FDE interviews)
+
+- **State**: `AgentState` is a `TypedDict` with `messages` reducer from `langgraph`. Each node writes only the keys it owns.
+- **Tools as the API surface**: same Python, two callers (LLM-driven / deterministic). Idempotency lives in SQL (`ON CONFLICT DO NOTHING`); tools don't re-implement it.
+- **Retries as conditional edges**: `should_retry` returns either `"decide"` (loop) or `"finalize"` (give up). Cap is `max_attempts`.
+- **Memory persistence**: `MemorySaver(checkpointer=...)` keyed by `thread_id = url`. Re-running the same URL resumes the prior checkpoint, observable via `graph.get_state(...)`.
+- **Observability**: per-node structured stdout log (`{"node": "...", "run_id": "...", ...}`). Set `LANGCHAIN_API_KEY` and LangSmith tracing lights up automatically — no code change.
+- **Provider switching**: `LLM_PROVIDER = ollama | azure | openai` selects the chat model factory inside `agent/llm.py`. One switch, one place to swap.
+- **Dry-run**: tools read `agent.tools.DRY_RUN`. `ingest.py --dry-run` toggles it for the duration of `run_agent(...)` so the agent's writes are simulated without code duplication.
+
+### Demo entry points
+
+```bash
+# 20-caption sanity smoke
+uv run evals/agent_smoke.py
+
+# Production path: send Telegram message → agent decides → SQL persists
+uv run capture.py --dry-run          # safe to run, prints what *would* happen
+
+# Direct call
+uv run python -c "from agent import run_agent; print(run_agent({'url': '...', 'caption': '...', 'author': '...', 'media_type': 2}))"
+```
+
 ## Roadmap
 
 This is phase one of a larger project. Once the data pipeline is solid, here's what comes next.

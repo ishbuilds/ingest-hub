@@ -66,3 +66,16 @@ FROM saved_posts p
 CROSS JOIN collections c
 WHERE c.slug = 'instagram-saves'
 ON CONFLICT DO NOTHING;
+
+-- ------------------------------------------------------------
+-- Bump collections with a last_used_at column for recency-based
+-- ordering of the Telegram collection menu.
+-- ------------------------------------------------------------
+ALTER TABLE collections
+    ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMPTZ NOT NULL DEFAULT now();
+
+CREATE INDEX IF NOT EXISTS idx_collections_last_used
+    ON collections (last_used_at DESC NULLS LAST);
+
+-- Backfill any existing rows so the default 'now()' doesn't staleness-tie.
+UPDATE collections SET last_used_at = now() WHERE last_used_at IS NULL;
