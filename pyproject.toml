@@ -1,0 +1,14 @@
+[project]
+name = "ig-saves-manager"
+version = "0.1.0"
+description = "Sync Instagram saved posts to Supabase — foundation for an AI-powered personal knowledge base"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "python-dotenv>=1.1.0",
+    "instagrapi>=2.0.0",
+    "psycopg[binary]>=3.1.0",
+    "python-telegram-bot>=21",
+    "starlette",
+    "uvicorn",
+]
