@@ -191,6 +191,18 @@ def _job_insert_pending(conn, *, url, normalized_url, collection_id, source,
         return str(cur.fetchone()[0])
 
 
+def _job_reset_for_retry(conn, job_id):
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE ingest_jobs
+            SET status='pending', error=NULL, result_pk=NULL, processed_at=NULL
+            WHERE id=%s
+            """,
+            (job_id,),
+        )
+
+
 def _job_insert_failed(conn, *, url, normalized_url, source, error,
                        telegram_chat_id, telegram_message_id):
     with conn.cursor() as cur:
@@ -230,6 +242,37 @@ def _job_set_collection(conn, job_id, collection_id):
         )
 
 
+def _list_failed_jobs(conn, limit: int) -> list[dict]:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, url, normalized_url, collection_id, source,
+                   telegram_chat_id, telegram_message_id
+            FROM ingest_jobs
+            WHERE status='failed'
+            ORDER BY created_at ASC
+            LIMIT %s
+            """,
+            (limit,),
+        )
+        rows = cur.fetchall()
+
+    jobs = []
+    for row in rows:
+        jobs.append(
+            {
+                "id": str(row[0]),
+                "url": row[1],
+                "normalized_url": row[2],
+                "collection_id": str(row[3]) if row[3] else None,
+                "source": row[4],
+                "telegram_chat_id": row[5],
+                "telegram_message_id": row[6],
+            }
+        )
+    return jobs
+
+
 # ── Pipeline ──────────────────────────────────────────────────────────────────
 
 
@@ -243,6 +286,7 @@ def _ingest_pipeline(
     create_collection: bool = False,
     telegram_chat_id=None,
     telegram_message_id=None,
+    retry_job_id: str | None = None,
 ) -> IngestResult:
     """Canonical 7-step ingest flow shared by live + dry-run paths.
 
@@ -287,11 +331,15 @@ def _ingest_pipeline(
                 else:
                     err = "Unknown collection"
                 if not dry_run:
-                    job_id = _job_insert_failed(
-                        conn, url=url, normalized_url=normalized_url, source=source,
-                        error=err, telegram_chat_id=telegram_chat_id,
-                        telegram_message_id=telegram_message_id,
-                    )
+                    if retry_job_id:
+                        job_id = retry_job_id
+                        _job_mark(conn, job_id, status="failed", error=err)
+                    else:
+                        job_id = _job_insert_failed(
+                            conn, url=url, normalized_url=normalized_url, source=source,
+                            error=err, telegram_chat_id=telegram_chat_id,
+                            telegram_message_id=telegram_message_id,
+                        )
                     conn.commit()
                 return IngestResult(ok=False, dry_run=dry_run, job_id=job_id, error=err)
             coll, created_coll = resolved
@@ -302,12 +350,16 @@ def _ingest_pipeline(
 
         # 3. Insert ingest_jobs pending (live only).
         if not dry_run:
-            job_id = _job_insert_pending(
-                conn, url=url, normalized_url=normalized_url,
-                collection_id=coll_id, source=source,
-                telegram_chat_id=telegram_chat_id,
-                telegram_message_id=telegram_message_id,
-            )
+            if retry_job_id:
+                _job_reset_for_retry(conn, retry_job_id)
+                job_id = retry_job_id
+            else:
+                job_id = _job_insert_pending(
+                    conn, url=url, normalized_url=normalized_url,
+                    collection_id=coll_id, source=source,
+                    telegram_chat_id=telegram_chat_id,
+                    telegram_message_id=telegram_message_id,
+                )
             conn.commit()
 
         # 4. Fetch from Instagram.
@@ -485,6 +537,60 @@ def ingest_instagram_url(
         telegram_chat_id=telegram_chat_id,
         telegram_message_id=telegram_message_id,
     )
+
+
+def retry_failed_ingest_jobs(*, limit: int = 25) -> dict:
+    """Retry failed rows in ingest_jobs using the current IG session.
+
+    This reuses existing ingest_jobs rows instead of creating new job rows.
+    Intended for replay after switching to an account with access.
+    """
+    if limit <= 0:
+        raise ValueError("limit must be > 0")
+
+    conn = get_conn()
+    try:
+        jobs = _list_failed_jobs(conn, limit)
+    finally:
+        conn.close()
+
+    retried = 0
+    succeeded = 0
+    failed = 0
+    details = []
+
+    for job in jobs:
+        retried += 1
+        result = _ingest_pipeline(
+            job["normalized_url"] or job["url"],
+            dry_run=False,
+            source=job["source"] or "api",
+            collection_id=job["collection_id"],
+            telegram_chat_id=job["telegram_chat_id"],
+            telegram_message_id=job["telegram_message_id"],
+            retry_job_id=job["id"],
+        )
+        ok = bool(result.ok)
+        if ok:
+            succeeded += 1
+        else:
+            failed += 1
+        details.append(
+            {
+                "job_id": job["id"],
+                "ok": ok,
+                "pk": result.pk,
+                "collection_name": result.collection_name,
+                "error": result.error,
+            }
+        )
+
+    return {
+        "retried": retried,
+        "succeeded": succeeded,
+        "failed": failed,
+        "details": details,
+    }
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────

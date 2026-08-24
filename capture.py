@@ -69,6 +69,35 @@ from ingest import ingest_instagram_url, set_client, parse_instagram_url
 from agent import is_configured, ping as agent_ping
 import agent
 
+
+# ── Media worker background trigger ───────────────────────────────────────────
+
+async def _trigger_media_worker(post_pk: int) -> None:
+    """Fire-and-forget: process and store all media for one post in the background.
+
+    Called after every successful ingest so images are persisted to MinIO
+    immediately without blocking the Telegram reply or HTTP response.
+    Errors are logged but never propagated — media failure does not affect ingest.
+    """
+    try:
+        from media_worker import process_post_media
+        stats = await asyncio.to_thread(process_post_media, post_pk)
+        print(
+            f"[media] pk={post_pk} "
+            f"uploaded={stats.images_uploaded} "
+            f"skipped={stats.images_skipped_existing} "
+            f"failures={stats.image_failures} "
+            f"refreshes={stats.refreshes_succeeded}/{stats.refreshes_attempted}"
+        )
+    except Exception as exc:
+        print(f"[media] pk={post_pk} worker error: {exc}")
+
+
+def _schedule_media(result) -> None:
+    """Schedule media worker for a successful non-dry-run ingest result."""
+    if result.ok and not result.dry_run and result.pk:
+        asyncio.create_task(_trigger_media_worker(result.pk))
+
 # ── Dry-run flag (set from --dry-run CLI arg in __main__) ───────────────────────
 
 DRY_RUN = False
@@ -346,6 +375,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 chat_id=chat_id,
                 message_id=update.message.message_id,
             )
+            _schedule_media(result)
             await update.message.reply_text(_format_result(result))
             return
         else:
@@ -387,6 +417,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         chat_id=chat_id,
         message_id=update.message.message_id,
     )
+    _schedule_media(result)
     if not result.ok:
         await update.message.reply_text(_format_result(result))
         return
@@ -492,6 +523,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         _clear_pending(chat_id)
         _invalidate_collection_cache()
+        _schedule_media(result)
         await finish_text(_format_result(result))
         return
 
@@ -521,6 +553,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             message_id=query.message.message_id,
         )
         _clear_pending(chat_id)
+        _schedule_media(result)
         await finish_text(_format_result(result))
         return
 
@@ -617,6 +650,7 @@ async def http_ingest(request: Request):
         source="api",
         dry_run=dry,
     )
+    _schedule_media(result)
 
     if not result.ok:
         err = result.error or "Unknown error"
