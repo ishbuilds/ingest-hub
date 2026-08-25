@@ -87,6 +87,37 @@ def get_by_name(conn, name: str) -> dict | None:
     }
 
 
+def search_collections(conn, query: str) -> list[dict]:
+    """Case-insensitive partial match on collection name, recency-ordered."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT c.id, c.name, c.slug, c.is_system, c.created_at,
+                   c.last_used_at,
+                   COUNT(spc.post_pk) AS post_count
+            FROM collections c
+            LEFT JOIN saved_post_collections spc ON spc.collection_id = c.id
+            WHERE lower(c.name) LIKE lower(%s)
+            GROUP BY c.id, c.name, c.slug, c.is_system, c.created_at, c.last_used_at
+            ORDER BY c.is_system DESC, c.last_used_at DESC NULLS LAST, lower(c.name)
+            """,
+            (f"%{query}%",),
+        )
+        rows = cur.fetchall()
+    return [
+        {
+            "id": str(r[0]),
+            "name": r[1],
+            "slug": r[2],
+            "is_system": r[3],
+            "created_at": r[4],
+            "last_used_at": r[5],
+            "post_count": r[6],
+        }
+        for r in rows
+    ]
+
+
 def create_collection(conn, name: str, description: str | None = None) -> dict:
     """Create a collection or return the existing one (idempotent).
 

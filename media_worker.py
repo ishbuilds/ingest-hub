@@ -14,7 +14,9 @@ Flow for each post/resource image:
        c. Retry the download once with the fresh URL.
   4. Upload image bytes to MinIO under a stable key.
   5. Write a JSON placeholder to MinIO for videos (no download yet).
-  6. Update local_thumbnail_path / local_video_path columns with the object key.
+  6. Update storage_bucket, storage_thumbnail_key, storage_video_key columns
+     (and legacy local_thumbnail_path / local_video_path aliases) with the
+     object key.
   7. Throttle between calls with random delay from env vars.
 
 MinIO object key layout:
@@ -251,15 +253,30 @@ def _fetch_resource_rows(
         return cur.fetchall()
 
 
-def _update_post_keys(conn, post_pk: int, thumb_key: str | None, video_key: str | None) -> None:
+def _update_post_keys(
+    conn,
+    post_pk: int,
+    bucket: str,
+    thumb_key: str | None,
+    video_key: str | None,
+) -> None:
     clauses = ["downloaded_at = now()"]
     vals: list[object] = []
+    if thumb_key or video_key:
+        clauses.append("storage_bucket = %s")
+        vals.append(bucket)
     if thumb_key:
-        clauses.append("local_thumbnail_path = %s")
-        vals.append(thumb_key)
+        clauses.extend([
+            "storage_thumbnail_key = %s",
+            "local_thumbnail_path = %s",
+        ])
+        vals.extend([thumb_key, thumb_key])
     if video_key:
-        clauses.append("local_video_path = %s")
-        vals.append(video_key)
+        clauses.extend([
+            "storage_video_key = %s",
+            "local_video_path = %s",
+        ])
+        vals.extend([video_key, video_key])
     if len(clauses) == 1:
         return
     vals.append(post_pk)
@@ -267,15 +284,30 @@ def _update_post_keys(conn, post_pk: int, thumb_key: str | None, video_key: str 
         cur.execute(f"UPDATE saved_posts SET {', '.join(clauses)} WHERE pk = %s", vals)
 
 
-def _update_resource_keys(conn, rid: int, thumb_key: str | None, video_key: str | None) -> None:
+def _update_resource_keys(
+    conn,
+    rid: int,
+    bucket: str,
+    thumb_key: str | None,
+    video_key: str | None,
+) -> None:
     clauses: list[str] = []
     vals: list[object] = []
+    if thumb_key or video_key:
+        clauses.append("storage_bucket = %s")
+        vals.append(bucket)
     if thumb_key:
-        clauses.append("local_thumbnail_path = %s")
-        vals.append(thumb_key)
+        clauses.extend([
+            "storage_thumbnail_key = %s",
+            "local_thumbnail_path = %s",
+        ])
+        vals.extend([thumb_key, thumb_key])
     if video_key:
-        clauses.append("local_video_path = %s")
-        vals.append(video_key)
+        clauses.extend([
+            "storage_video_key = %s",
+            "local_video_path = %s",
+        ])
+        vals.extend([video_key, video_key])
     if not clauses:
         return
     vals.append(rid)
@@ -483,7 +515,7 @@ def process_post_media(
                 )
 
             if (new_thumb or new_vid) and not dry_run:
-                _update_post_keys(conn, int(pk), new_thumb, new_vid)
+                _update_post_keys(conn, int(pk), _bucket, new_thumb, new_vid)
                 stats.db_updates += 1
 
         # ── Carousel slides ────────────────────────────────────────────────────
@@ -511,7 +543,7 @@ def process_post_media(
                 )
 
             if (new_thumb or new_vid) and not dry_run:
-                _update_resource_keys(conn, int(rid), new_thumb, new_vid)
+                _update_resource_keys(conn, int(rid), _bucket, new_thumb, new_vid)
                 stats.db_updates += 1
 
     finally:
@@ -582,7 +614,7 @@ def run_media_worker(
                 )
 
             if (new_thumb or new_vid) and not dry_run:
-                _update_post_keys(conn, int(pk), new_thumb, new_vid)
+                _update_post_keys(conn, int(pk), bucket, new_thumb, new_vid)
                 stats.db_updates += 1
 
         # ── Carousel resources ─────────────────────────────────────────────────
@@ -615,7 +647,7 @@ def run_media_worker(
                 )
 
             if (new_thumb or new_vid) and not dry_run:
-                _update_resource_keys(conn, int(rid), new_thumb, new_vid)
+                _update_resource_keys(conn, int(rid), bucket, new_thumb, new_vid)
                 stats.db_updates += 1
 
     finally:

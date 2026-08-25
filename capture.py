@@ -60,6 +60,7 @@ from db import get_conn
 from ig_collections import (
     list_collections,
     get_by_name,
+    search_collections,
     create_collection,
     get_collection,
     assign_post,
@@ -192,6 +193,15 @@ def _get_by_name_sync(name: str) -> dict | None:
         conn.close()
 
 
+def _search_collections_sync(query: str) -> list[dict]:
+    """Search collections by name substring (case-insensitive)."""
+    conn = get_conn()
+    try:
+        return search_collections(conn, query)
+    finally:
+        conn.close()
+
+
 def build_collection_keyboard(
     colls: list[dict], page: int = 0, include_new: bool = True
 ) -> InlineKeyboardMarkup:
@@ -233,14 +243,41 @@ def build_collection_keyboard(
             nav.append(InlineKeyboardButton("▶", callback_data=f"p:{page + 1}"))
         rows.append(nav)
 
-    # New + Cancel
+    # Search + New + Cancel
+    action_row = [InlineKeyboardButton("🔍 Search", callback_data="search")]
     if include_new:
-        rows.append([
-            InlineKeyboardButton("➕ New", callback_data="n"),
-            InlineKeyboardButton("Cancel", callback_data="x"),
-        ])
-    else:
-        rows.append([InlineKeyboardButton("Cancel", callback_data="x")])
+        action_row.append(InlineKeyboardButton("➕ New", callback_data="n"))
+    action_row.append(InlineKeyboardButton("Cancel", callback_data="x"))
+    rows.append(action_row)
+    return InlineKeyboardMarkup(rows)
+
+
+def build_search_results_keyboard(
+    results: list[dict], *, include_new: bool = True
+) -> InlineKeyboardMarkup:
+    """Build a keyboard from a filtered list of collections.
+
+    Shows up to PAGE_SIZE results, plus Search again / Show all / New / Cancel.
+    """
+    rows: list[list[InlineKeyboardButton]] = []
+    row: list[InlineKeyboardButton] = []
+    for c in results[:PAGE_SIZE]:
+        label = c["name"]
+        if len(label) > 30:
+            label = label[:27] + "..."
+        row.append(InlineKeyboardButton(label, callback_data=f"c:{c['id']}"))
+        if len(row) == 2:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+
+    action_row = [InlineKeyboardButton("🔍 Search again", callback_data="search")]
+    if include_new:
+        action_row.append(InlineKeyboardButton("➕ New", callback_data="n"))
+    action_row.append(InlineKeyboardButton("📋 Show all", callback_data="showall"))
+    rows.append(action_row)
+    rows.append([InlineKeyboardButton("Cancel", callback_data="x")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -294,8 +331,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "Send an Instagram post/reel link.\n"
         "• Link only → auto-filed by topic (tap Change collection to override)\n"
-        "• Name + link → save there if it exists, else Create or Pick\n"
-        "  e.g. Fitness https://www.instagram.com/reel/XXXX/\n\n"
+        "• Use the buttons to pick or search collections\n\n"
         "Commands: /collections · /cancel · /help"
     )
 
@@ -320,10 +356,8 @@ async def cmd_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 HELP_NO_URL = (
-    "Send an Instagram post/reel link.\n"
-    "Optional: add a collection name, e.g.\n"
-    "Fitness https://www.instagram.com/reel/XXXX/\n\n"
-    "Link only → auto-filed by topic."
+    "Send an Instagram post/reel link.\n\n"
+    "I'll extract the URL and either auto-file it by topic or let you pick a collection."
 )
 
 
@@ -356,53 +390,40 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(_format_result(result))
         return
 
-    # ── B) Normal path: extract URL ────────────────────────────────────────────
+    # ── B) Awaiting collection search query ────────────────────────────────────
+    if state and state.get("awaiting") == "search":
+        query = text.strip()
+        if not query:
+            await update.message.reply_text("Type a collection name to search, or /cancel")
+            return
+        matches = await asyncio.to_thread(_search_collections_sync, query)
+        if not matches:
+            await update.message.reply_text(
+                f'No collections matching "{query}". Try again, or use 📋 Show all.',
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🔍 Search again", callback_data="search")],
+                    [InlineKeyboardButton("📋 Show all", callback_data="showall")],
+                    [InlineKeyboardButton("Cancel", callback_data="x")],
+                ]),
+            )
+            return
+        include_new = state.get("mode") != "override"
+        markup = build_search_results_keyboard(matches, include_new=include_new)
+        await update.message.reply_text(
+            f'Found {len(matches)} collection(s) matching "{query}". Pick one:',
+            reply_markup=markup,
+        )
+        return
+
+    # ── C) Normal path: extract URL ────────────────────────────────────────────
     url = parse_instagram_url(text)
     if not url:
         await update.message.reply_text(HELP_NO_URL)
         return
 
-    remaining = text.replace(url, "").strip()
-    collection_name = remaining if remaining else None
+    # Trailing text after the URL is ignored; collection selection is done via buttons.
 
-    if collection_name:
-        coll = await asyncio.to_thread(_get_by_name_sync, collection_name)
-        if coll:
-            # Collection exists → ingest immediately, no keyboard
-            result = await _run_ingest(
-                url,
-                collection_id=coll["id"],
-                chat_id=chat_id,
-                message_id=update.message.message_id,
-            )
-            _schedule_media(result)
-            await update.message.reply_text(_format_result(result))
-            return
-        else:
-            # Unknown name → save pending, offer Create / Pick existing
-            pending[chat_id] = {
-                "url": url,
-                "name": collection_name,
-                "awaiting": None,
-                "message_id": None,
-            }
-            keyboard = InlineKeyboardMarkup([
-                [
-                    InlineKeyboardButton(
-                        f'Create "{collection_name}"', callback_data="y"
-                    ),
-                    InlineKeyboardButton("Pick existing", callback_data="p:0"),
-                ],
-                [InlineKeyboardButton("Cancel", callback_data="x")],
-            ])
-            msg = await update.message.reply_text(
-                f'No collection named "{collection_name}".',
-                reply_markup=keyboard,
-            )
-            pending[chat_id]["message_id"] = msg.message_id
-            return
-
-    # ── C) URL only → auto-classify via LLM, or ask user if LLM unavailable ─────
+    # ── D) URL only → auto-classify via LLM, or ask user if LLM unavailable ─────
     if not is_configured():
         # No LLM → prompt upfront rather than silently filing to Inbox
         pending[chat_id] = {"url": url, "name": None, "awaiting": None, "message_id": None}
@@ -505,26 +526,30 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await finish_text("Nothing pending. Send a link again.")
             return
         state["awaiting"] = "new_name"
-        state["name"] = None
         await finish_text("Send the new collection name (or /cancel).")
         return
 
-    # ── Confirm create pending name ─────────────────────────────────────────────
-    if data == "y":
-        if not state or not state.get("url") or not state.get("name"):
-            await finish_text("Nothing to create. Send a link again.")
+    # ── Search collections (prompt for query) ───────────────────────────────────
+    if data == "search":
+        if not state or not state.get("url"):
+            await finish_text("Nothing pending. Send a link again.")
             return
-        result = await _run_ingest(
-            state["url"],
-            collection_name=state["name"],
-            create_collection=True,
-            chat_id=chat_id,
-            message_id=query.message.message_id,
-        )
-        _clear_pending(chat_id)
-        _invalidate_collection_cache()
-        _schedule_media(result)
-        await finish_text(_format_result(result))
+        state["awaiting"] = "search"
+        await finish_text("Type a collection name to search (or /cancel).")
+        return
+
+    # ── Show all collections again ──────────────────────────────────────────────
+    if data == "showall":
+        if not state or not state.get("url"):
+            await finish_text("Nothing pending. Send a link again.")
+            return
+        include_new = state.get("mode") != "override"
+        colls = await asyncio.to_thread(_get_cached_collections_sync)
+        markup = build_collection_keyboard(colls, page=0, include_new=include_new)
+        try:
+            await query.edit_message_text("Where should this go?", reply_markup=markup)
+        except Exception:
+            await query.message.reply_text("Where should this go?", reply_markup=markup)
         return
 
     # ── Choose collection by id ─────────────────────────────────────────────────
