@@ -11,8 +11,8 @@ import os
 import time
 from typing import Any
 
-from agent.graph import build_graph
-from agent.state import AgentState, DecisionEvent
+from ig_saves_manager.agent.graph import build_graph
+from ig_saves_manager.agent.state import AgentState, DecisionEvent
 
 
 def run_agent(post: dict[str, Any]) -> DecisionEvent:

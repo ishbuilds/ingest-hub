@@ -14,8 +14,8 @@ from functools import lru_cache
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
-from agent.nodes import decide, finalize, load_context, should_retry
-from agent.state import AgentState
+from ig_saves_manager.agent.nodes import decide, finalize, load_context, should_retry
+from ig_saves_manager.agent.state import AgentState
 
 
 @lru_cache(maxsize=1)

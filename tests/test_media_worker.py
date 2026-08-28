@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import MagicMock, patch
 
-import media_worker
+from ig_saves_manager.media import download
 
 
 class MediaDownloadTests(unittest.TestCase):
@@ -13,8 +13,8 @@ class MediaDownloadTests(unittest.TestCase):
         response.headers.get.return_value = "image/jpeg"
         response.read.return_value = b"image-bytes"
 
-        with patch("media_worker.urlopen", return_value=response) as opened:
-            data, content_type = media_worker._download_image_bytes(
+        with patch("ig_saves_manager.media.download.urlopen", return_value=response) as opened:
+            data, content_type = download.download_image_bytes(
                 "https://cdn.example.test/image.jpg",
                 timeout_s=5,
                 user_agent="test-agent",
@@ -28,19 +28,19 @@ class MediaDownloadTests(unittest.TestCase):
     @patch.dict(os.environ, {"INSTAGRAM_SESSION_ID": "fallback-session"})
     def test_cdn_403_retries_with_authenticated_cookie(self):
         with patch(
-            "media_worker._download_image_bytes",
+            "ig_saves_manager.media.download.download_image_bytes",
             side_effect=[PermissionError("403"), (b"private-image", "image/jpeg")],
-        ) as download:
-            result = media_worker._download_image_public_first(
+        ) as download_fn:
+            result = download.download_image_public_first(
                 "https://cdn.example.test/private.jpg",
                 timeout_s=5,
                 user_agent="test-agent",
             )
 
         self.assertEqual(result, (b"private-image", "image/jpeg"))
-        self.assertEqual(download.call_count, 2)
-        self.assertNotIn("authenticated", download.call_args_list[0].kwargs)
-        self.assertTrue(download.call_args_list[1].kwargs["authenticated"])
+        self.assertEqual(download_fn.call_count, 2)
+        self.assertNotIn("authenticated", download_fn.call_args_list[0].kwargs)
+        self.assertTrue(download_fn.call_args_list[1].kwargs["authenticated"])
 
 
 if __name__ == "__main__":

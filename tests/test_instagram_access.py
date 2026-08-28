@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import Mock, patch
 
-import instagram_access
+from ig_saves_manager import instagram_access
 
 
 class InstagramAccessTests(unittest.TestCase):
@@ -18,7 +18,7 @@ class InstagramAccessTests(unittest.TestCase):
         public.media_pk_from_url.return_value = 123
         public.media_info_gql.return_value = "public-media"
 
-        with patch("instagram_access._new_client", return_value=public) as factory:
+        with patch("ig_saves_manager.instagram_access._new_client", return_value=public) as factory:
             result = instagram_access.fetch_media_from_url(
                 "https://www.instagram.com/reel/example/"
             )
@@ -36,7 +36,7 @@ class InstagramAccessTests(unittest.TestCase):
         authenticated.media_info_v1.return_value = "private-media"
 
         with patch(
-            "instagram_access._new_client", side_effect=[public, authenticated]
+            "ig_saves_manager.instagram_access._new_client", side_effect=[public, authenticated]
         ):
             result = instagram_access.fetch_media_by_pk(456)
 
@@ -50,7 +50,7 @@ class InstagramAccessTests(unittest.TestCase):
         public = Mock()
         public.media_info_gql.side_effect = RuntimeError("public blocked")
 
-        with patch("instagram_access._new_client", return_value=public):
+        with patch("ig_saves_manager.instagram_access._new_client", return_value=public):
             with self.assertRaisesRegex(
                 instagram_access.InstagramAccessError,
                 "INSTAGRAM_SESSION_ID is not configured",
@@ -65,7 +65,7 @@ class InstagramAccessTests(unittest.TestCase):
         authenticated.media_info_v1.side_effect = ["first", "second"]
 
         with patch(
-            "instagram_access._new_client", side_effect=[public, authenticated]
+            "ig_saves_manager.instagram_access._new_client", side_effect=[public, authenticated]
         ) as factory:
             self.assertEqual(instagram_access.fetch_media_by_pk(1), "first")
             self.assertEqual(instagram_access.fetch_media_by_pk(2), "second")

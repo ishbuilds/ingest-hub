@@ -15,17 +15,15 @@ import os
 import sys
 from pathlib import Path
 
-# Ensure the project root is on sys.path so `db` and `agent` resolve
-# regardless of how the script is invoked (direct, -m, dotted path).
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
 from dotenv import load_dotenv
 
 load_dotenv()
 
-from db import get_conn
-from agent import run_agent
-import agent.tools as _agent_tools
+from ig_saves_manager import agent
+from ig_saves_manager.db import get_conn
+from ig_saves_manager.agent import tools as _agent_tools
+
+run_agent = agent.run_agent
 
 
 GOLDEN_PATH = Path(__file__).with_name("golden.csv")

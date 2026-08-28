@@ -13,8 +13,8 @@ from uuid import UUID
 
 from langchain_core.tools import tool
 
-from db import get_conn
-from ig_collections import (
+from ig_saves_manager.db import get_conn
+from ig_saves_manager.collections import (
     assign_post as _assign_post,
     create_collection as _create_collection,
     get_by_name as _get_by_name,
@@ -110,6 +110,7 @@ def request_create_collection(name: str, description: str = "") -> dict:
     conn = get_conn()
     try:
         row = _create_collection(conn, name, description or None)
+        conn.commit()
     except ValueError as e:
         return {"created": False, "error": str(e)}
     finally:
@@ -148,6 +149,7 @@ def assign_post(post_pk: int, collection_id: str, source: str) -> dict:
     conn = get_conn()
     try:
         inserted = _assign_post(conn, post_pk, uuid_id, source)
+        conn.commit()
     finally:
         conn.close()
     return {"inserted": inserted, "post_pk": post_pk, "collection_id": str(uuid_id), "source": source}

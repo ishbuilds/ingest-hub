@@ -18,9 +18,9 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from agent.llm import get_chat_model, is_configured
-from agent.prompts import SYSTEM_PROMPT, final_answer_schema_hint, user_prompt
-from agent.tools import ALL_TOOLS
+from ig_saves_manager.agent.llm import get_chat_model, is_configured
+from ig_saves_manager.agent.prompts import SYSTEM_PROMPT, final_answer_schema_hint, user_prompt
+from ig_saves_manager.agent.tools import ALL_TOOLS
 
 log = logging.getLogger("agent")
 
@@ -43,7 +43,7 @@ def load_context(state: dict) -> dict:
     started = state.get("started_at") or time.monotonic()
     candidates = state.get("candidates") or []
     if not candidates:
-        from agent.tools import list_candidate_collections
+        from ig_saves_manager.agent.tools import list_candidate_collections
         try:
             candidates = list_candidate_collections.invoke({})
         except Exception as e:
@@ -271,7 +271,7 @@ def _validate_decision(obj: dict, state: dict, attempt: int,
 
 def _create_safe(state: dict, name: str, reasoning: str, base: dict) -> dict | None:
     """Call request_create_collection and shape the decision on success."""
-    from agent.tools import request_create_collection
+    from ig_saves_manager.agent.tools import request_create_collection
     try:
         out = request_create_collection.invoke({"name": name})
     except Exception as e:
@@ -303,7 +303,7 @@ def finalize(state: dict) -> dict:
     decision = state.get("decision")
     finished_at = time.monotonic()
     if not decision:
-        from agent.tools import lookup_collection_by_name
+        from ig_saves_manager.agent.tools import lookup_collection_by_name
         try:
             inbox = lookup_collection_by_name.invoke({"name": "Inbox"})
         except Exception as e:
