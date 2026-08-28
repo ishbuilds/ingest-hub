@@ -141,9 +141,14 @@ _DEFAULT_UA = (
 )
 
 
-def _download_image_bytes(url: str, timeout_s: float, user_agent: str) -> tuple[bytes, str]:
-    """Download image bytes. Raises PermissionError on HTTP 403."""
-    session_id = os.environ.get("INSTAGRAM_SESSION_ID", "").strip()
+def _download_image_bytes(
+    url: str,
+    timeout_s: float,
+    user_agent: str,
+    *,
+    authenticated: bool = False,
+) -> tuple[bytes, str]:
+    """Download image bytes, optionally including the fallback session."""
     headers = {
         "User-Agent": user_agent,
         "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
@@ -152,8 +157,10 @@ def _download_image_bytes(url: str, timeout_s: float, user_agent: str) -> tuple[
         "Origin": "https://www.instagram.com",
         "Cache-Control": "no-cache",
     }
-    if session_id:
-        headers["Cookie"] = f"sessionid={session_id}"
+    if authenticated:
+        session_id = os.environ.get("INSTAGRAM_SESSION_ID", "").strip()
+        if session_id:
+            headers["Cookie"] = f"sessionid={session_id}"
     try:
         with urlopen(Request(url, headers=headers), timeout=timeout_s) as resp:
             ct = resp.headers.get("Content-Type", "image/jpeg")
@@ -170,22 +177,33 @@ def _download_image_bytes(url: str, timeout_s: float, user_agent: str) -> tuple[
         raise
 
 
+def _download_image_public_first(
+    url: str, timeout_s: float, user_agent: str
+) -> tuple[bytes, str]:
+    """Download without credentials, retrying a 403 with the session cookie."""
+    try:
+        return _download_image_bytes(url, timeout_s, user_agent)
+    except PermissionError:
+        if not os.environ.get("INSTAGRAM_SESSION_ID", "").strip():
+            raise
+        print("  Public CDN access denied; trying authenticated fallback...")
+        return _download_image_bytes(
+            url,
+            timeout_s,
+            user_agent,
+            authenticated=True,
+        )
+
+
 # ── Instagram refresh ──────────────────────────────────────────────────────────
 
 def _refresh_post_from_ig(post_pk: int, code: str) -> dict | None:
-    """Re-fetch media metadata from Instagram, upsert to DB, return fresh row dict."""
+    """Re-fetch metadata public-first, upsert it, and return the fresh row."""
     from db import get_conn, upsert_media, upsert_resources, build_media_row
+    from instagram_access import fetch_media_by_pk
 
-    session_id = os.environ.get("INSTAGRAM_SESSION_ID", "").strip()
-    if not session_id:
-        print(f"  [refresh pk={post_pk}] INSTAGRAM_SESSION_ID not set — skipping.")
-        return None
     try:
-        from instagrapi import Client
-        cl = Client()
-        cl.delay_range = [1, 3]
-        cl.login_by_sessionid(session_id)
-        media = cl.media_info(post_pk)
+        media = fetch_media_by_pk(post_pk)
     except Exception as exc:
         print(f"  [refresh pk={post_pk}] Instagram fetch failed: {exc}")
         return None
@@ -372,7 +390,7 @@ def _save_thumbnail(
                 return candidate
 
     try:
-        data, ct = _download_image_bytes(url, timeout_s, user_agent)
+        data, ct = _download_image_public_first(url, timeout_s, user_agent)
     except PermissionError:
         # 403 — try to refresh from Instagram
         print(f"  [post {post_pk}] 403 on thumbnail — refreshing from Instagram...")
@@ -389,7 +407,7 @@ def _save_thumbnail(
             return None
         stats.refreshes_succeeded += 1
         try:
-            data, ct = _download_image_bytes(fresh_url, timeout_s, user_agent)
+            data, ct = _download_image_public_first(fresh_url, timeout_s, user_agent)
         except Exception as retry_exc:
             print(f"  [post {post_pk}] Retry after refresh failed: {retry_exc}")
             stats.image_failures += 1

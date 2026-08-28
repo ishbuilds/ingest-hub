@@ -27,8 +27,7 @@ from ig_collections import (
     get_collection,
 )
 import agent
-
-INSTAGRAM_SESSION_ID = os.environ.get("INSTAGRAM_SESSION_ID")
+from instagram_access import InstagramAccessError, fetch_media_from_url
 
 AUTO_SOURCE = "llm_auto"
 
@@ -72,30 +71,6 @@ class IngestResult:
     dry_run: bool = False
     dry_run_data: dict | None = None
     reasoning: str | None = None
-
-
-# ── Instagram client (process-global, login once) ─────────────────────────────
-
-_client = None
-
-
-def set_client(client) -> None:
-    """Set the shared instagrapi client (called by capture.py at startup)."""
-    global _client
-    _client = client
-
-
-def _get_client():
-    global _client
-    if _client is None:
-        if not INSTAGRAM_SESSION_ID:
-            raise RuntimeError("INSTAGRAM_SESSION_ID not set")
-        from instagrapi import Client
-        cl = Client()
-        cl.delay_range = [2, 5]
-        cl.login_by_sessionid(INSTAGRAM_SESSION_ID)
-        _client = cl
-    return _client
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -146,10 +121,8 @@ def _resolve_target(conn, *, collection_id, collection_name,
 
 
 def _fetch_instagram(normalized_url: str):
-    """Resolve normalized_url on Instagram; raises on rate-limit / 404."""
-    cl = _get_client()
-    pk = cl.media_pk_from_url(normalized_url)
-    return cl.media_info(pk)
+    """Resolve media through public GraphQL, then authenticated fallback."""
+    return fetch_media_from_url(normalized_url)
 
 
 def _run_agent(*, url: str, media, dry_run: bool):
@@ -365,10 +338,16 @@ def _ingest_pipeline(
         # 4. Fetch from Instagram.
         try:
             media = _fetch_instagram(normalized_url)
-        except Exception:
-            err = "Instagram rate-limited, try again in a few minutes"
+        except InstagramAccessError as exc:
+            err = str(exc)
             if not dry_run and job_id:
-                _job_mark(conn, job_id, status="failed", error="Instagram fetch failed")
+                _job_mark(conn, job_id, status="failed", error=err)
+                conn.commit()
+            return IngestResult(ok=False, dry_run=dry_run, job_id=job_id, error=err)
+        except Exception as exc:
+            err = f"Instagram URL resolution failed ({type(exc).__name__})"
+            if not dry_run and job_id:
+                _job_mark(conn, job_id, status="failed", error=err)
                 conn.commit()
             return IngestResult(ok=False, dry_run=dry_run, job_id=job_id, error=err)
 

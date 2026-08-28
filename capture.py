@@ -4,7 +4,8 @@ One long-running asyncio process:
   - Telegram polling for DM-based URL capture
   - HTTP :8787 for iOS Shortcut / API access
 
-Instagram login happens once at startup.  If it fails, the process exits.
+Instagram media lookup is public-first. Session authentication is initialized
+lazily only when public access fails.
 """
 import asyncio
 import os
@@ -66,7 +67,8 @@ from ig_collections import (
     assign_post,
     remove_assignments_by_source,
 )
-from ingest import ingest_instagram_url, set_client, parse_instagram_url
+from ingest import ingest_instagram_url, parse_instagram_url
+from instagram_access import authenticated_fallback_configured
 from agent import is_configured, ping as agent_ping
 import agent
 
@@ -117,7 +119,10 @@ PAGE_SIZE = 8  # collections per page in the inline keyboard
 def _authorized(update: Update) -> bool:
     chat_id = update.effective_chat.id if update.effective_chat else None
     user_id = update.effective_user.id if update.effective_user else None
-    return chat_id == TELEGRAM_ALLOWED_CHAT_ID or user_id == TELEGRAM_ALLOWED_CHAT_ID
+    allowed = chat_id == TELEGRAM_ALLOWED_CHAT_ID or user_id == TELEGRAM_ALLOWED_CHAT_ID
+    if not allowed:
+        print("[telegram] ignored update from unauthorized chat/user", flush=True)
+    return allowed
 
 
 def _media_type_label(media_type: int | None) -> str:
@@ -328,6 +333,7 @@ def _override_assign_sync(post_pk: int, collection_id: str) -> str | None:
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not _authorized(update):
         return
+    print("[telegram] received authorized /start or /help", flush=True)
     await update.message.reply_text(
         "Send an Instagram post/reel link.\n"
         "• Link only → auto-filed by topic (tap Change collection to override)\n"
@@ -366,6 +372,11 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     chat_id = update.effective_chat.id
     text = update.message.text or ""
+    print(
+        "[telegram] received authorized text message "
+        f"has_instagram_url={parse_instagram_url(text) is not None}",
+        flush=True,
+    )
     state = pending.get(chat_id)
 
     # ── A) Awaiting new collection name ────────────────────────────────────────
@@ -702,21 +713,25 @@ async def http_ingest(request: Request):
     return JSONResponse(resp)
 
 
+async def handle_telegram_error(update: object, context: ContextTypes.DEFAULT_TYPE):
+    """Surface polling and handler failures without logging update contents."""
+    error = context.error
+    print(
+        "[telegram] update failed "
+        f"type={type(error).__name__} detail={error}",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 
 async def main():
-    # Login to Instagram once
-    from instagrapi import Client
-
-    cl = Client()
-    cl.delay_range = [2, 5]
-    try:
-        cl.login_by_sessionid(INSTAGRAM_SESSION_ID)
-    except Exception as e:
-        print(f"Instagram login failed: {e}", file=sys.stderr)
-        sys.exit(1)
-    set_client(cl)
+    # Public GraphQL is always tried first. Authentication is initialized
+    # lazily only when a post is unavailable publicly.
+    fallback = "configured (lazy)" if authenticated_fallback_configured() else "missing"
+    print(f"Instagram: public-first; authenticated fallback {fallback}")
 
     # LLM status
     llm_ok, llm_msg = agent_ping()
@@ -730,6 +745,7 @@ async def main():
     tg_app.add_handler(CommandHandler("cancel", cmd_cancel))
     tg_app.add_handler(CallbackQueryHandler(handle_callback))
     tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    tg_app.add_error_handler(handle_telegram_error)
 
     # HTTP
     starlette_app = Starlette(

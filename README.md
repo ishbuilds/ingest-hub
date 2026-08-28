@@ -50,7 +50,8 @@ cp .env.example .env
 # Supabase connection string (Settings → Database → URI)
 DATABASE_URL=postgresql://...
 
-# Your Instagram session cookie (browser DevTools → Application → Cookies → sessionid)
+# Authenticated fallback for content unavailable through public GraphQL.
+# Public lookup is always attempted first; keep this for complete coverage.
 INSTAGRAM_SESSION_ID=your_session_id_here
 ```
 
@@ -142,8 +143,8 @@ uv run media_worker.py --dry-run
 **How it works:**
 
 1. Reads `thumbnail_url` / `video_url` from the DB.
-2. Downloads the image with browser-like headers.
-3. If the CDN returns HTTP 403 (expired signature): re-fetches fresh media metadata from Instagram via instagrapi, upserts new URLs to the DB, retries the download once.
+2. Downloads the image with browser-like headers and no credentials first; after a 403, retries with the fallback session cookie.
+3. If the CDN returns HTTP 403 (expired signature): re-fetches fresh media metadata through public GraphQL first and the authenticated private API only as fallback, upserts new URLs to the DB, and retries the download once.
 4. Uploads image bytes to MinIO under a stable key (`posts/{pk}/thumbnail.jpg`).
 5. Writes a JSON placeholder to MinIO for videos (`posts/{pk}/video.placeholder.json`) recording the source URL for a future video-download pass.
 6. Updates `storage_bucket`, `storage_thumbnail_key`, `storage_video_key` (and `local_thumbnail_path`) in the DB.
@@ -168,10 +169,12 @@ MinIO, AWS S3, and Cloudflare R2 are all S3-compatible. Object keys are portable
 ## Running with Docker
 
 ```bash
-docker-compose up capture
+docker compose up -d --build capture
+docker compose ps
+docker compose logs -f capture
 ```
 
-The capture process runs `capture.py` and exposes the Telegram bot + HTTP API.
+The capture container runs as a non-root user, exposes the Telegram bot + HTTP API on port 8787, and has a Docker health check. Compose routes Ollama to `host.docker.internal:11434`; Supabase and MinIO continue to use their `.env` endpoints. `.env` is injected only at runtime and is excluded from the image build context.
 
 ## Capture: Telegram bot + HTTP API
 
@@ -194,7 +197,7 @@ Start:
 ```bash
 uv run capture.py
 # or via Docker:
-docker-compose up capture
+docker compose up -d --build capture
 ```
 
 ### Telegram usage
@@ -385,7 +388,8 @@ cp .env.example .env
 # Supabase connection string (Settings, Database, URI)
 DATABASE_URL=postgresql://...
 
-# Your Instagram session cookie (grab from browser DevTools, Application, Cookies, sessionid)
+# Authenticated fallback for content unavailable through public GraphQL.
+# Public lookup is always attempted first; keep this for complete coverage.
 INSTAGRAM_SESSION_ID=your_session_id_here
 ```
 
@@ -428,10 +432,12 @@ FROM saved_posts;
 ## Running with Docker
 
 ```bash
-docker-compose up capture
+docker compose up -d --build capture
+docker compose ps
+docker compose logs -f capture
 ```
 
-The capture process runs `capture.py` and exposes the Telegram bot + HTTP API.
+The capture container runs as a non-root user, exposes the Telegram bot + HTTP API on port 8787, and has a Docker health check. Compose routes Ollama to `host.docker.internal:11434`; Supabase and MinIO continue to use their `.env` endpoints. `.env` is injected only at runtime and is excluded from the image build context.
 
 ## Capture: Telegram bot + HTTP API
 
@@ -462,7 +468,7 @@ CAPTURE_PORT=8787
 ```bash
 uv run capture.py
 # or via Docker:
-docker-compose up capture
+docker compose up -d --build capture
 ```
 
 ### Telegram usage
