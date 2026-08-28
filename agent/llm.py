@@ -21,6 +21,22 @@ LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "").strip().lower()
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
 OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
+OPENAI_MAX_COMPLETION_TOKENS = os.environ.get("OPENAI_MAX_COMPLETION_TOKENS", "").strip()
+OPENAI_REASONING_EFFORT = os.environ.get("OPENAI_REASONING_EFFORT", "").strip().lower()
+
+
+def _openai_request_options() -> dict:
+    options: dict = {}
+    if OPENAI_MAX_COMPLETION_TOKENS:
+        try:
+            max_tokens = int(OPENAI_MAX_COMPLETION_TOKENS)
+        except ValueError:
+            max_tokens = 0
+        if max_tokens > 0:
+            options["max_completion_tokens"] = max_tokens
+    if OPENAI_REASONING_EFFORT in {"none", "low", "medium", "high", "xhigh"}:
+        options["reasoning_effort"] = OPENAI_REASONING_EFFORT
+    return options
 
 # Azure OpenAI (deployment-style URL)
 AZURE_OPENAI_API_KEY = os.environ.get("AZURE_OPENAI_API_KEY", "")
@@ -59,6 +75,7 @@ def get_chat_model(temperature: float = 0):
             api_key=OPENAI_API_KEY,
             base_url=OPENAI_BASE_URL,
             temperature=temperature,
+            **_openai_request_options(),
         )
     if provider == "azure":
         if not (AZURE_OPENAI_API_KEY and AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_DEPLOYMENT):

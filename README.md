@@ -266,7 +266,13 @@ OLLAMA_MODEL=llama3.1          # run `ollama pull llama3.1` first
 
 # or OpenAI
 OPENAI_API_KEY=
+OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_MODEL=gpt-4o-mini
+OPENAI_MAX_COMPLETION_TOKENS=1024
+# OPENAI_REASONING_EFFORT=medium
+
+# Azure's OpenAI-compatible /openai/v1 endpoint also uses LLM_PROVIDER=openai,
+# its /openai/v1 base URL, and the model name in OPENAI_MODEL.
 
 # or Azure OpenAI
 AZURE_OPENAI_API_KEY=
@@ -539,7 +545,13 @@ OLLAMA_MODEL=llama3.1          # run `ollama pull llama3.1` first
 
 # or OpenAI
 OPENAI_API_KEY=
+OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_MODEL=gpt-4o-mini
+OPENAI_MAX_COMPLETION_TOKENS=1024
+# OPENAI_REASONING_EFFORT=medium
+
+# Azure's OpenAI-compatible /openai/v1 endpoint also uses LLM_PROVIDER=openai,
+# its /openai/v1 base URL, and the model name in OPENAI_MODEL.
 
 # or Azure OpenAI
 AZURE_OPENAI_API_KEY=
