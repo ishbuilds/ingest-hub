@@ -80,16 +80,35 @@ async def main():
     )
     server = uvicorn.Server(config)
 
-    async with tg_app:
+    # Started explicitly rather than via `async with tg_app`, because that context
+    # manager shuts the bot down on exit and the bot must outlive server.serve().
+    telegram_ok = False
+    try:
+        await tg_app.initialize()
         await tg_app.start()
         if tg_app.updater:
             await tg_app.updater.start_polling()
-        mode_label = "DRY RUN — " if DRY_RUN else ""
-        print(f"{mode_label}Capture running — Telegram bot + HTTP on {CAPTURE_HOST}:{CAPTURE_PORT}")
+        telegram_ok = True
+    except Exception as exc:
+        print(f"[telegram] startup failed — continuing without bot: {exc}", file=sys.stderr, flush=True)
+        try:
+            await tg_app.shutdown()
+        except Exception:
+            pass
+
+    mode_label = "DRY RUN — " if DRY_RUN else ""
+    tg_label = "Telegram bot + HTTP" if telegram_ok else "HTTP only (Telegram offline)"
+    print(f"{mode_label}Capture running — {tg_label} on {CAPTURE_HOST}:{CAPTURE_PORT}")
+    try:
         await server.serve()
-        if tg_app.updater:
-            await tg_app.updater.stop()
-        await tg_app.stop()
+    finally:
+        if telegram_ok:
+            try:
+                if tg_app.updater:
+                    await tg_app.updater.stop()
+                await tg_app.stop()
+            finally:
+                await tg_app.shutdown()
 
 
 def run() -> None:

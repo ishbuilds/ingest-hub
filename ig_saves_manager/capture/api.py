@@ -5,11 +5,11 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from ig_saves_manager.capture.config import INGEST_TOKEN
+from ig_saves_manager.capture.media_trigger import schedule_media
 from ig_saves_manager.capture.state import DRY_RUN
 from ig_saves_manager.collections import create_collection, get_by_name, list_collections
 from ig_saves_manager.db import get_conn
 from ig_saves_manager.ingest.pipeline import ingest_instagram_url
-from ig_saves_manager.media.worker import process_post_media
 
 
 def _check_auth(request: Request) -> bool:
@@ -76,21 +76,6 @@ async def http_collections_post(request: Request):
         conn.close()
 
 
-async def _trigger_media_worker(post_pk: int) -> None:
-    """Fire-and-forget media persistence after a successful ingest."""
-    try:
-        stats = await asyncio.to_thread(process_post_media, post_pk)
-        print(
-            f"[media] pk={post_pk} "
-            f"uploaded={stats.images_uploaded} "
-            f"skipped={stats.images_skipped_existing} "
-            f"failures={stats.image_failures} "
-            f"refreshes={stats.refreshes_succeeded}/{stats.refreshes_attempted}"
-        )
-    except Exception as exc:
-        print(f"[media] pk={post_pk} worker error: {exc}")
-
-
 async def http_ingest(request: Request):
     if not _check_auth(request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
@@ -116,8 +101,7 @@ async def http_ingest(request: Request):
         source="api",
         dry_run=dry,
     )
-    if result.ok and not result.dry_run and result.pk:
-        asyncio.create_task(_trigger_media_worker(result.pk))
+    schedule_media(result)
 
     if not result.ok:
         err = result.error or "Unknown error"

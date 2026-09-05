@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS saved_posts (
     local_thumbnail_path TEXT,
     transcript           TEXT,           -- populated by transcription worker
     embedded_at          TIMESTAMPTZ,    -- when caption+transcript were embedded
+    media_skipped        BOOLEAN         NOT NULL DEFAULT FALSE,  -- permanently skip 403 failures
     -- embedding         vector(1536),   -- uncomment after: CREATE EXTENSION vector;
 
     -- Full raw instagrapi dump — never lose data
@@ -74,6 +75,7 @@ CREATE TABLE IF NOT EXISTS saved_post_resources (
     thumbnail_url        TEXT,
     local_video_path     TEXT,
     local_thumbnail_path TEXT,
+    media_skipped        BOOLEAN         NOT NULL DEFAULT FALSE,
     UNIQUE (post_pk, position)
 );
 

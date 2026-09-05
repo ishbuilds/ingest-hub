@@ -5,6 +5,7 @@ from telegram import Update
 from telegram.ext import ContextTypes
 
 from ig_saves_manager.capture.keyboards import build_collection_keyboard
+from ig_saves_manager.capture.media_trigger import schedule_media
 from ig_saves_manager.capture.state import (
     _authorized,
     _clear_pending,
@@ -130,5 +131,6 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         _clear_pending(chat_id)
         _invalidate_collection_cache()
+        schedule_media(result)
         await finish_text(_format_result(result))
         return

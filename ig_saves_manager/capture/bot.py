@@ -6,6 +6,7 @@ from telegram.ext import ContextTypes
 
 from ig_saves_manager import agent
 from ig_saves_manager.capture.keyboards import build_collection_keyboard, build_search_results_keyboard
+from ig_saves_manager.capture.media_trigger import schedule_media
 from ig_saves_manager.capture.state import (
     _authorized,
     _clear_pending,
@@ -63,6 +64,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text or ""
     print(
         "[telegram] received authorized text message "
+        f"msg={text!r} "
         f"has_instagram_url={parse_instagram_url(text) is not None}",
         flush=True,
     )
@@ -87,6 +89,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             message_id=update.message.message_id,
         )
         _clear_pending(chat_id)
+        schedule_media(result)
         await update.message.reply_text(_format_result(result))
         return
 
@@ -135,6 +138,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         chat_id=chat_id,
         message_id=update.message.message_id,
     )
+    schedule_media(result)
     if not result.ok:
         await update.message.reply_text(_format_result(result))
         return

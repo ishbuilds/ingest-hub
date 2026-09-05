@@ -9,6 +9,7 @@ class MediaStats:
     images_uploaded: int = 0
     images_skipped_existing: int = 0
     image_failures: int = 0
+    media_skipped: int = 0
     refreshes_attempted: int = 0
     refreshes_succeeded: int = 0
     video_placeholders_written: int = 0

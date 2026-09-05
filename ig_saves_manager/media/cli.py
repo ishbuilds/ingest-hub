@@ -24,6 +24,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--post-pks", default="", help="Comma-separated post PKs to process only those posts")
     p.add_argument("--force", action="store_true", help="Re-upload even when object already exists in MinIO")
     p.add_argument("--failed-only", action="store_true", help="Only process posts/resources with no uploaded thumbnail yet")
+    p.add_argument("--include-skipped", action="store_true", help="Include posts previously marked as permanently skipped (403 failures)")
     p.add_argument("--dry-run", action="store_true", help="Simulate without uploading or writing to DB")
     return p
 
@@ -60,6 +61,7 @@ def main() -> None:
         delay_max_seconds=args.delay_max_seconds,
         timeout_seconds=args.timeout_seconds,
         user_agent=ua,
+        include_skipped=args.include_skipped,
     )
 
     print("\nMedia worker complete")
@@ -68,6 +70,7 @@ def main() -> None:
     print(f"  images_uploaded         = {stats.images_uploaded}")
     print(f"  images_skipped_existing = {stats.images_skipped_existing}")
     print(f"  image_failures          = {stats.image_failures}")
+    print(f"  media_skipped           = {stats.media_skipped}")
     print(f"  refreshes_attempted     = {stats.refreshes_attempted}")
     print(f"  refreshes_succeeded     = {stats.refreshes_succeeded}")
     print(f"  video_placeholders      = {stats.video_placeholders_written}")

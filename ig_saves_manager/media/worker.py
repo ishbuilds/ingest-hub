@@ -38,7 +38,8 @@ def _refresh_post_from_ig(post_pk: int, code: str) -> dict | None:
 
 
 def _fetch_post_rows(
-    conn, limit: int, post_pks: list[int] | None = None, failed_only: bool = False
+    conn, limit: int, post_pks: list[int] | None = None, failed_only: bool = False,
+    include_skipped: bool = False,
 ) -> list[tuple]:
     sql = (
         "SELECT pk, code, media_type, thumbnail_url, video_url, "
@@ -51,6 +52,8 @@ def _fetch_post_rows(
         params.append(post_pks)
     if failed_only:
         sql += " AND local_thumbnail_path IS NULL"
+    if not include_skipped:
+        sql += " AND NOT media_skipped"
     sql += " ORDER BY first_seen_at DESC"
     if limit > 0:
         sql += " LIMIT %s"
@@ -61,7 +64,8 @@ def _fetch_post_rows(
 
 
 def _fetch_resource_rows(
-    conn, limit: int, post_pks: list[int] | None = None, failed_only: bool = False
+    conn, limit: int, post_pks: list[int] | None = None, failed_only: bool = False,
+    include_skipped: bool = False,
 ) -> list[tuple]:
     sql = (
         "SELECT id, post_pk, position, media_type, thumbnail_url, video_url, "
@@ -74,6 +78,8 @@ def _fetch_resource_rows(
         params.append(post_pks)
     if failed_only:
         sql += " AND local_thumbnail_path IS NULL"
+    if not include_skipped:
+        sql += " AND NOT media_skipped"
     sql += " ORDER BY post_pk DESC, position ASC"
     if limit > 0:
         sql += " LIMIT %s"
@@ -155,6 +161,22 @@ def _apply_delay(min_s: float, max_s: float, stats: MediaStats | None = None) ->
         stats.sleep_total_seconds += delay
 
 
+def _mark_post_skipped(conn, post_pk: int) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE saved_posts SET media_skipped = TRUE WHERE pk = %s",
+            (post_pk,),
+        )
+
+
+def _mark_resource_skipped(conn, rid: int) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE saved_post_resources SET media_skipped = TRUE WHERE id = %s",
+            (rid,),
+        )
+
+
 def _save_thumbnail(
     *,
     minio_client,
@@ -168,6 +190,8 @@ def _save_thumbnail(
     force: bool,
     dry_run: bool,
     stats: MediaStats,
+    conn=None,
+    resource_id: int | None = None,
 ) -> str | None:
     """Download image URL and upload to MinIO. Returns final object key or None."""
     if not force and not dry_run:
@@ -189,15 +213,27 @@ def _save_thumbnail(
         refreshed = _refresh_post_from_ig(post_pk, code)
         fresh_url = (refreshed or {}).get("thumbnail_url") or url
         if fresh_url == url:
-            print(f"  [post {post_pk}] Refresh returned same or no URL.")
+            print(f"  [post {post_pk}] Refresh returned same or no URL. Marking as permanently skipped.")
             stats.image_failures += 1
+            if conn is not None and not dry_run:
+                if resource_id is not None:
+                    _mark_resource_skipped(conn, resource_id)
+                else:
+                    _mark_post_skipped(conn, post_pk)
+                stats.media_skipped += 1
             return None
         stats.refreshes_succeeded += 1
         try:
             data, ct = download_image_public_first(fresh_url, timeout_s, user_agent)
         except Exception as retry_exc:
-            print(f"  [post {post_pk}] Retry after refresh failed: {retry_exc}")
+            print(f"  [post {post_pk}] Retry after refresh failed: {retry_exc}. Marking as permanently skipped.")
             stats.image_failures += 1
+            if conn is not None and not dry_run:
+                if resource_id is not None:
+                    _mark_resource_skipped(conn, resource_id)
+                else:
+                    _mark_post_skipped(conn, post_pk)
+                stats.media_skipped += 1
             return None
     except Exception as exc:
         print(f"  [post {post_pk}] Thumbnail download failed: {exc}")
@@ -301,6 +337,7 @@ def process_post_media(
                     url=thumb_url, post_pk=int(pk), code=code,
                     timeout_s=_timeout, user_agent=_ua,
                     force=force, dry_run=dry_run, stats=stats,
+                    conn=conn,
                 )
                 _apply_delay(_delay_min, _delay_max, stats)
 
@@ -328,6 +365,7 @@ def process_post_media(
                     url=thumb_url, post_pk=int(rpk), code=code,
                     timeout_s=_timeout, user_agent=_ua,
                     force=force, dry_run=dry_run, stats=stats,
+                    conn=conn, resource_id=int(rid),
                 )
                 _apply_delay(_delay_min, _delay_max, stats)
 
@@ -362,6 +400,7 @@ def run_media_worker(
     delay_max_seconds: float,
     timeout_seconds: float,
     user_agent: str,
+    include_skipped: bool = False,
 ) -> MediaStats:
     """Process posts in bulk from DB."""
     from ig_saves_manager.media.download import _DEFAULT_UA
@@ -381,7 +420,7 @@ def run_media_worker(
     conn = get_conn()
     try:
         conn.autocommit = True
-        post_rows = _fetch_post_rows(conn, posts_limit, post_pks=post_pks, failed_only=failed_only)
+        post_rows = _fetch_post_rows(conn, posts_limit, post_pks=post_pks, failed_only=failed_only, include_skipped=include_skipped or force)
 
         for row in post_rows:
             pk, code, _mt, thumb_url, vid_url, _lt, _lv = row
@@ -397,6 +436,7 @@ def run_media_worker(
                     url=thumb_url, post_pk=int(pk), code=code,
                     timeout_s=timeout_seconds, user_agent=user_agent,
                     force=force, dry_run=dry_run, stats=stats,
+                    conn=conn,
                 )
                 if not dry_run and stats.images_uploaded > uploaded_before:
                     _apply_delay(delay_min_seconds, delay_max_seconds, stats)
@@ -414,7 +454,7 @@ def run_media_worker(
                 stats.db_updates += 1
 
         pk_to_code = {r[0]: r[1] for r in post_rows}
-        for row in _fetch_resource_rows(conn, resources_limit, post_pks=post_pks, failed_only=failed_only):
+        for row in _fetch_resource_rows(conn, resources_limit, post_pks=post_pks, failed_only=failed_only, include_skipped=include_skipped or force):
             rid, rpk, pos, _mt, thumb_url, vid_url, _lt, _lv = row
             code = pk_to_code.get(rpk, str(rpk))
             stats.resources_seen += 1
@@ -429,6 +469,7 @@ def run_media_worker(
                     url=thumb_url, post_pk=int(rpk), code=code,
                     timeout_s=timeout_seconds, user_agent=user_agent,
                     force=force, dry_run=dry_run, stats=stats,
+                    conn=conn, resource_id=int(rid),
                 )
                 if not dry_run and stats.images_uploaded > uploaded_before:
                     _apply_delay(delay_min_seconds, delay_max_seconds, stats)
