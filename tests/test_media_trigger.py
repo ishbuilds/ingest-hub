@@ -15,7 +15,7 @@ class ScheduleMediaTests(unittest.TestCase):
         """Run schedule_media on a live loop and return the pks it processed."""
         processed = []
 
-        async def fake_trigger(post_pk):
+        async def fake_trigger(post_pk, progress=None):
             processed.append(post_pk)
 
         async def main():
@@ -42,7 +42,7 @@ class ScheduleMediaTests(unittest.TestCase):
         async def main():
             started = asyncio.Event()
 
-            async def slow_trigger(post_pk):
+            async def slow_trigger(post_pk, progress=None):
                 started.set()
                 await asyncio.sleep(0)
 
@@ -63,14 +63,15 @@ class EveryIngestPathSchedulesMediaTests(unittest.TestCase):
 
     def test_all_capture_ingest_modules_call_schedule_media(self):
         import inspect
+        import re
 
         from ig_saves_manager.capture import api, bot, callbacks
 
         for module in (api, bot, callbacks):
             source = inspect.getsource(module)
-            self.assertIn(
-                "schedule_media(result)",
+            self.assertRegex(
                 source,
+                r"schedule_media\(result",
                 f"{module.__name__} ingests posts but never schedules media",
             )
 
@@ -83,7 +84,7 @@ class EveryIngestPathSchedulesMediaTests(unittest.TestCase):
         for module in (bot, callbacks):
             source = inspect.getsource(module)
             ingest_calls = len(re.findall(r"await _run_ingest\(", source))
-            scheduled = source.count("schedule_media(result)")
+            scheduled = len(re.findall(r"schedule_media\(result", source))
             self.assertEqual(
                 ingest_calls,
                 scheduled,

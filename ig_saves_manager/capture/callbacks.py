@@ -6,6 +6,7 @@ from telegram.ext import ContextTypes
 
 from ig_saves_manager.capture.keyboards import build_collection_keyboard
 from ig_saves_manager.capture.media_trigger import schedule_media
+from ig_saves_manager.capture.progress import TelegramProgress
 from ig_saves_manager.capture.state import (
     _authorized,
     _clear_pending,
@@ -123,14 +124,27 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not state.get("url"):
             await finish_text("Nothing pending. Send a link again.")
             return
+        print(
+            f"[telegram] ingest starting chat={chat_id} url={state['url']} "
+            f"collection_id={coll_id}",
+            flush=True,
+        )
+        # Reuses the keyboard message, so editing it also clears the buttons.
+        progress = TelegramProgress(query.message, header="Saving your link")
         result = await _run_ingest(
             state["url"],
             collection_id=coll_id,
             chat_id=chat_id,
             message_id=query.message.message_id,
+            on_progress=progress.notify,
         )
         _clear_pending(chat_id)
         _invalidate_collection_cache()
-        schedule_media(result)
-        await finish_text(_format_result(result))
+        print(
+            f"[telegram] ingest finished chat={chat_id} ok={result.ok} "
+            f"pk={result.pk} collection={result.collection_name!r} error={result.error!r}",
+            flush=True,
+        )
+        await progress.finish(_format_result(result))
+        schedule_media(result, progress)
         return

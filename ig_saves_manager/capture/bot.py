@@ -7,6 +7,7 @@ from telegram.ext import ContextTypes
 from ig_saves_manager import agent
 from ig_saves_manager.capture.keyboards import build_collection_keyboard, build_search_results_keyboard
 from ig_saves_manager.capture.media_trigger import schedule_media
+from ig_saves_manager.capture.progress import TelegramProgress
 from ig_saves_manager.capture.state import (
     _authorized,
     _clear_pending,
@@ -81,16 +82,25 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not name:
             await update.message.reply_text("Send a collection name, or /cancel")
             return
+        print(f"[telegram] ingest starting chat={chat_id} url={url} new_collection={name!r}", flush=True)
+        status = await update.message.reply_text(f"Saving to new collection {name}\n\n⏳ Reading link…")
+        progress = TelegramProgress(status, header=f"Saving to new collection {name}")
         result = await _run_ingest(
             url,
             collection_name=name,
             create_collection=True,
             chat_id=chat_id,
             message_id=update.message.message_id,
+            on_progress=progress.notify,
         )
         _clear_pending(chat_id)
-        schedule_media(result)
-        await update.message.reply_text(_format_result(result))
+        print(
+            f"[telegram] ingest finished chat={chat_id} ok={result.ok} "
+            f"pk={result.pk} collection={result.collection_name!r} error={result.error!r}",
+            flush=True,
+        )
+        await progress.finish(_format_result(result))
+        schedule_media(result, progress)
         return
 
     # B) Awaiting collection search query
@@ -121,11 +131,19 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # C) Normal path: extract URL
     url = parse_instagram_url(text)
     if not url:
+        print(f"[telegram] no Instagram URL in message chat={chat_id}", flush=True)
         await update.message.reply_text(HELP_NO_URL)
         return
 
+    auto = agent.is_configured()
+    print(
+        f"[telegram] ingest starting chat={chat_id} url={url} "
+        f"mode={'auto-classify' if auto else 'manual-pick'}",
+        flush=True,
+    )
+
     # D) URL only → auto-classify via LLM, or ask user if LLM unavailable
-    if not agent.is_configured():
+    if not auto:
         pending[chat_id] = {"url": url, "name": None, "awaiting": None, "message_id": None}
         colls = await asyncio.to_thread(_get_cached_collections_sync)
         markup = build_collection_keyboard(colls, page=0, include_new=True)
@@ -133,30 +151,35 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         pending[chat_id]["message_id"] = msg.message_id
         return
 
+    status = await update.message.reply_text("Working on your link\n\n⏳ Reading link…")
+    progress = TelegramProgress(status)
     result = await _run_ingest(
         url,
         chat_id=chat_id,
         message_id=update.message.message_id,
+        on_progress=progress.notify,
     )
-    schedule_media(result)
-    if not result.ok:
-        await update.message.reply_text(_format_result(result))
-        return
+    print(
+        f"[telegram] ingest finished chat={chat_id} ok={result.ok} "
+        f"pk={result.pk} collection={result.collection_name!r} error={result.error!r}",
+        flush=True,
+    )
 
-    if result.dry_run:
-        await update.message.reply_text(_format_result(result))
+    if not result.ok or result.dry_run:
+        await progress.finish(_format_result(result))
         return
 
     pending[chat_id] = {
         "url": url,
         "name": None,
         "awaiting": None,
-        "message_id": None,
+        "message_id": progress.message_id,
         "mode": "override",
         "pk": result.pk,
     }
     keyboard = InlineKeyboardMarkup([
         [InlineKeyboardButton("Change collection", callback_data="chg")]
     ])
-    msg = await update.message.reply_text(_format_result(result), reply_markup=keyboard)
-    pending[chat_id]["message_id"] = msg.message_id
+    await progress.finish(_format_result(result), reply_markup=keyboard)
+    # Scheduled after finish() so the media line appends to the final text.
+    schedule_media(result, progress)

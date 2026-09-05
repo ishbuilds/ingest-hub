@@ -143,6 +143,7 @@ async def _run_ingest(
     create_collection: bool = False,
     chat_id: int | None = None,
     message_id: int | None = None,
+    on_progress=None,
 ):
     return await asyncio.to_thread(
         ingest_instagram_url,
@@ -154,4 +155,5 @@ async def _run_ingest(
         telegram_chat_id=chat_id,
         telegram_message_id=message_id,
         dry_run=DRY_RUN,
+        on_progress=on_progress,
     )

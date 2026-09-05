@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from typing import Callable
 from uuid import UUID
 
 from ig_saves_manager import agent
@@ -31,6 +32,36 @@ _INSTAGRAM_URL_RE = re.compile(
     r"(https?://(?:www\.|m\.)?instagram\.com/(?:reel|reels|p|tv)/[A-Za-z0-9_-]+/?)",
     re.IGNORECASE,
 )
+
+
+ProgressHook = Callable[[str, str], None]
+
+_MEDIA_TYPE_LABELS = {1: "Photo", 2: "Reel", 8: "Carousel"}
+
+
+def _make_emitter(url: str, source: str, on_progress: ProgressHook | None):
+    """Build an emit(stage, detail) that logs each stage and forwards it onward."""
+    def emit(stage: str, detail: str = "") -> None:
+        suffix = f" detail={detail}" if detail else ""
+        print(f"[ingest] {stage} source={source} url={url}{suffix}", flush=True)
+        if on_progress is None:
+            return
+        # A failing progress hook must never abort an in-flight ingest.
+        try:
+            on_progress(stage, detail)
+        except Exception as exc:
+            print(f"[ingest] progress hook failed at {stage}: {exc}", flush=True)
+
+    return emit
+
+
+def _describe_media(media) -> str:
+    """Short human label for a fetched media object."""
+    label = _MEDIA_TYPE_LABELS.get(getattr(media, "media_type", None), "Post")
+    user = getattr(media, "user", None)
+    username = getattr(user, "username", None) if user else None
+    author = f"@{username}" if username else "unknown author"
+    return f"{label} by {author}"
 
 
 def parse_instagram_url(text: str) -> str | None:
@@ -109,10 +140,15 @@ def _ingest_pipeline(
     telegram_chat_id=None,
     telegram_message_id=None,
     retry_job_id: str | None = None,
+    on_progress: ProgressHook | None = None,
 ) -> IngestResult:
     """Canonical 7-step ingest flow shared by live + dry-run paths."""
+    emit = _make_emitter(url, source, on_progress)
+    emit("received", "dry run" if dry_run else "")
+
     normalized_url = parse_instagram_url(url)
     if not normalized_url:
+        emit("failed", "unrecognized URL")
         return IngestResult(ok=False, dry_run=dry_run, error="Could not read that Instagram URL")
 
     conn = get_conn()
@@ -148,8 +184,13 @@ def _ingest_pipeline(
                             telegram_message_id=telegram_message_id,
                         )
                     conn.commit()
+                emit("failed", err)
                 return IngestResult(ok=False, dry_run=dry_run, job_id=job_id, error=err)
             coll, created_coll = resolved
+            emit(
+                "collection_created" if created_coll else "collection_resolved",
+                coll["name"],
+            )
 
         coll_id = coll["id"] if coll else None
         coll_name = coll["name"] if coll else None
@@ -167,7 +208,9 @@ def _ingest_pipeline(
                     telegram_message_id=telegram_message_id,
                 )
             conn.commit()
+            emit("job_created", str(job_id))
 
+        emit("fetching", normalized_url)
         try:
             media = _fetch_instagram(normalized_url)
         except InstagramAccessError as exc:
@@ -175,15 +218,19 @@ def _ingest_pipeline(
             if not dry_run and job_id:
                 _job_mark(conn, job_id, status="failed", error=err)
                 conn.commit()
+            emit("failed", err)
             return IngestResult(ok=False, dry_run=dry_run, job_id=job_id, error=err)
         except Exception as exc:
             err = f"Instagram URL resolution failed ({type(exc).__name__})"
             if not dry_run and job_id:
                 _job_mark(conn, job_id, status="failed", error=err)
                 conn.commit()
+            emit("failed", err)
             return IngestResult(ok=False, dry_run=dry_run, job_id=job_id, error=err)
+        emit("fetched", _describe_media(media))
 
         media_row = build_media_row(media)
+        emit("saving", "")
         try:
             if dry_run:
                 post_pk, inserted = None, False
@@ -195,14 +242,24 @@ def _ingest_pipeline(
             if not dry_run and job_id:
                 _job_mark(conn, job_id, status="failed", error=err)
                 conn.commit()
+            emit("failed", err)
             return IngestResult(ok=False, dry_run=dry_run, job_id=job_id, error=err)
+        if dry_run:
+            emit("saved", "simulated")
+        else:
+            emit("saved", "new post" if inserted else "already existed")
 
         assignments: list[dict] = []
         reasoning = ""
         if auto_classify:
+            emit("classifying", "")
             event = _run_agent(url=normalized_url, media=media, dry_run=dry_run)
             reasoning = event.reasoning or ""
             if event.ok and event.collection_id:
+                emit(
+                    "collection_created" if event.created_collection else "classified",
+                    event.collection_name or "",
+                )
                 coll_id = event.collection_id
                 coll_name = event.collection_name
                 coll_slug = None
@@ -218,6 +275,7 @@ def _ingest_pipeline(
                     assign_post(conn, post_pk, coll_id, AUTO_SOURCE)
                     _job_set_collection(conn, job_id, coll_id)
             else:
+                emit("classify_fallback", reasoning or "no confident match")
                 inbox = get_by_name(conn, "Inbox")
                 if inbox:
                     coll_id = inbox["id"]
@@ -240,9 +298,13 @@ def _ingest_pipeline(
             if not dry_run:
                 assign_post(conn, post_pk, coll_id, source)
 
+        emit("filed", coll_name or "(none)")
+
         if not dry_run:
             _job_mark(conn, job_id, status="done", result_pk=post_pk)
             conn.commit()
+
+        emit("done", f"pk={post_pk}" if post_pk else "")
 
         if dry_run:
             payload = {
@@ -311,6 +373,7 @@ def _ingest_pipeline(
                 conn.commit()
             except Exception:
                 pass
+        emit("failed", str(e) or "Unexpected error")
         return IngestResult(ok=False, dry_run=dry_run, job_id=job_id,
                             error=str(e) or "Unexpected error")
     finally:
@@ -327,6 +390,7 @@ def ingest_instagram_url(
     telegram_chat_id: int | None = None,
     telegram_message_id: int | None = None,
     dry_run: bool = False,
+    on_progress: ProgressHook | None = None,
 ) -> IngestResult:
     """Public entry point."""
     return _ingest_pipeline(
@@ -338,6 +402,7 @@ def ingest_instagram_url(
         create_collection=create_collection,
         telegram_chat_id=telegram_chat_id,
         telegram_message_id=telegram_message_id,
+        on_progress=on_progress,
     )
 
 
