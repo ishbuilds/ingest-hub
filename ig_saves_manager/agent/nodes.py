@@ -50,6 +50,8 @@ def load_context(state: dict) -> dict:
             _log("load_context", rid, error=str(e), failed=True)
             candidates = []
     _log("load_context", rid, n_candidates=len(candidates))
+    coll_names = [c.get("name", "?") for c in candidates]
+    print(f"[agent] loaded {len(candidates)} candidates: {coll_names}", flush=True)
     return {
         "candidates": candidates,
         "started_at": started,
@@ -138,9 +140,17 @@ def decide(state: dict) -> dict:
     for m in state.get("messages", []) or []:
         msgs.append(m)
 
+    print(
+        f"[agent] prompt attempt={attempt} n_candidates={len(state.get('candidates', []))} "
+        f"caption_len={len(state.get('caption', ''))} author={state.get('author')!r}",
+        flush=True,
+    )
+    print(f"[agent] user_prompt:\n{user}", flush=True)
+
     try:
         ai = bound.invoke(msgs)
     except Exception as e:
+        print(f"[agent] LLM invoke failed attempt={attempt} error={e}", flush=True)
         _log("decide", rid, attempt=attempt, error=str(e))
         return {
             "attempt": attempt,
@@ -158,6 +168,7 @@ def decide(state: dict) -> dict:
         for tc in ai.tool_calls:
             name = tc.get("name")
             args = tc.get("args") or {}
+            print(f"[agent] tool_call attempt={attempt} name={name} args={args}", flush=True)
             try:
                 tool_obj = next(t for t in ALL_TOOLS if t.name == name)
                 result = tool_obj.invoke(args)
@@ -173,6 +184,7 @@ def decide(state: dict) -> dict:
         try:
             follow = bound.invoke(msgs + new_messages)
         except Exception as e:
+            print(f"[agent] follow-up invoke failed attempt={attempt} error={e}", flush=True)
             _log("decide", rid, attempt=attempt, error=f"follow-up invoke: {e}")
             return {
                 "attempt": attempt,
@@ -183,10 +195,12 @@ def decide(state: dict) -> dict:
             }
         new_messages.append(follow)
         final_text = (follow.content or "")
+        print(f"[agent] LLM response (after tools) attempt={attempt}:\n{final_text[:2000]}", flush=True)
         obj = _extract_json(final_text)
     else:
         new_messages.append(ai)
         final_text = ai.content or ""
+        print(f"[agent] LLM response attempt={attempt}:\n{final_text[:2000]}", flush=True)
         obj = _extract_json(final_text)
 
     _log(
@@ -194,8 +208,14 @@ def decide(state: dict) -> dict:
         n_tool_calls=len(_awaiting_tool_calls(ai)),
         parsed_ok=bool(obj),
     )
+    print(
+        f"[agent] parse result attempt={attempt} "
+        f"parsed_ok={bool(obj)} tool_calls={len(_awaiting_tool_calls(ai))}",
+        flush=True,
+    )
 
     if not obj:
+        print(f"[agent] could not parse JSON from LLM response attempt={attempt}", flush=True)
         return {
             "attempt": attempt,
             "messages": new_messages,
@@ -204,7 +224,18 @@ def decide(state: dict) -> dict:
             "errors": list(state.get("errors", [])) + ["could not parse JSON answer"],
         }
 
-    return _validate_decision(obj, state, attempt, new_messages, tool_log, rid)
+    try:
+        return _validate_decision(obj, state, attempt, new_messages, tool_log, rid)
+    except Exception as e:
+        print(f"[agent] _validate_decision crashed attempt={attempt} error={e}", flush=True)
+        _log("decide", rid, attempt=attempt, error=f"validate crashed: {e}")
+        return {
+            "attempt": attempt,
+            "messages": new_messages,
+            "tool_log": tool_log,
+            "decision": None,
+            "errors": list(state.get("errors", [])) + [f"validate crashed: {e}"],
+        }
 
 
 def _validate_decision(obj: dict, state: dict, attempt: int,
@@ -215,11 +246,17 @@ def _validate_decision(obj: dict, state: dict, attempt: int,
     up to max_attempts. Tool failures are caught here so the graph
     never crashes on transient DB errors (e.g. missing migration column).
     """
-    from agent.tools import lookup_collection_by_name
+    from ig_saves_manager.agent.tools import lookup_collection_by_name
 
     existing_name = (obj.get("collection_name") or "").strip() or None
     new_name = (obj.get("new_collection_name") or "").strip() or None
     reasoning = (obj.get("reasoning") or "").strip()
+    print(
+        f"[agent] parsed decision attempt={attempt} "
+        f"collection_name={existing_name!r} "
+        f"new_collection_name={new_name!r} reasoning={reasoning!r}",
+        flush=True,
+    )
 
     base = {
         "attempt": attempt,
@@ -231,6 +268,7 @@ def _validate_decision(obj: dict, state: dict, attempt: int,
     }
 
     if not existing_name and not new_name:
+        print(f"[agent] no collection chosen attempt={attempt}", flush=True)
         return {**base, "decision": None,
                 "errors": base["errors"] + ["no collection chosen"]}
 
@@ -238,12 +276,14 @@ def _validate_decision(obj: dict, state: dict, attempt: int,
         try:
             lookup = lookup_collection_by_name.invoke({"name": existing_name})
         except Exception as e:
+            print(f"[agent] lookup exception attempt={attempt} name={existing_name!r} error={e}", flush=True)
             _log("decide", rid, attempt=attempt, retry="lookup_exception",
                  name=existing_name, error=str(e))
             base["errors"] = base["errors"] + [f"lookup failed: {e}"]
             base["decision"] = None
             return base
         if lookup.get("found"):
+            print(f"[agent] validated attempt={attempt} collection={lookup['name']!r} id={lookup['id']}", flush=True)
             base["decision"] = {
                 "ok": True,
                 "collection_id": lookup["id"],
@@ -256,6 +296,7 @@ def _validate_decision(obj: dict, state: dict, attempt: int,
             return base
         _log("decide", rid, attempt=attempt, retry="existing_name not found",
              name=existing_name)
+        print(f"[agent] collection not found attempt={attempt} name={existing_name!r}", flush=True)
         return {**base, "decision": None,
                 "errors": base["errors"] + [f"existing name not found: {existing_name}"]}
 
@@ -263,8 +304,12 @@ def _validate_decision(obj: dict, state: dict, attempt: int,
     if new_name and len(new_name) <= 40:
         created = _create_safe(state, new_name, reasoning, base)
         if created:
+            print(f"[agent] created new collection attempt={attempt} name={new_name!r} id={created['collection_id']}", flush=True)
             base["decision"] = created
             return base
+        print(f"[agent] new collection creation failed attempt={attempt} name={new_name!r}", flush=True)
+    elif new_name and len(new_name) > 40:
+        print(f"[agent] new collection name too long attempt={attempt} name={new_name!r}", flush=True)
 
     return {**base, "decision": None}
 
@@ -304,6 +349,12 @@ def finalize(state: dict) -> dict:
     finished_at = time.monotonic()
     if not decision:
         from ig_saves_manager.agent.tools import lookup_collection_by_name
+        errors_summary = "; ".join(state.get("errors", [])) or "(none)"
+        print(
+            f"[agent] falling back to Inbox attempts={state.get('attempt', 0)} "
+            f"errors=[{errors_summary}]",
+            flush=True,
+        )
         try:
             inbox = lookup_collection_by_name.invoke({"name": "Inbox"})
         except Exception as e:
