@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS saved_posts (
     transcript           TEXT,           -- populated by transcription worker
     embedded_at          TIMESTAMPTZ,    -- when caption+transcript were embedded
     media_skipped        BOOLEAN         NOT NULL DEFAULT FALSE,  -- permanently skip 403 failures
+    notes                TEXT,           -- user-authored notes (added via MyBrainHub FE)
     -- embedding         vector(1536),   -- uncomment after: CREATE EXTENSION vector;
 
     -- Full raw instagrapi dump — never lose data
