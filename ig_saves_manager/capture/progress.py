@@ -12,7 +12,7 @@ MIN_EDIT_INTERVAL_S = 0.8
 # Stages that describe work in flight.
 _CURRENT_LABELS = {
     "received": "Reading link",
-    "fetching": "Fetching post from Instagram",
+    "fetching": "Fetching post",
     "saving": "Saving post",
     "classifying": "Choosing a collection with AI",
     "downloading_media": "Downloading image",

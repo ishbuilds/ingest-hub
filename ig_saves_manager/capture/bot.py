@@ -35,9 +35,10 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     print("[telegram] received authorized /start or /help", flush=True)
     await update.message.reply_text(
-        "Send an Instagram post/reel link.\n"
-        "• Link only → auto-filed by topic (tap Change collection to override)\n"
-        "• Use the buttons to pick or search collections\n\n"
+        "Send a link to save it to your archive:\n"
+        "• Instagram post/reel → auto-filed by topic (tap Change collection to override)\n"
+        "• X (twitter) post or thread → saved to your social archive\n"
+        "• Threads post → saved to your social archive\n\n"
         "Commands: /collections · /cancel · /help"
     )
 
