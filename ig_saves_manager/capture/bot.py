@@ -14,16 +14,19 @@ from ig_saves_manager.capture.state import (
     _format_result,
     _get_cached_collections_sync,
     _run_ingest,
+    _run_ingest_social,
     _search_collections_sync,
     DRY_RUN,
     pending,
 )
 from ig_saves_manager.ingest.pipeline import parse_instagram_url
+from ig_saves_manager.ingest.social import parse_social_url
 
 
 HELP_NO_URL = (
-    "Send an Instagram post/reel link.\n\n"
-    "I'll extract the URL and either auto-file it by topic or let you pick a collection."
+    "Send an Instagram post/reel link, an X (twitter) post link, or a Threads post link.\n\n"
+    "I'll extract the URL and either auto-file it by topic or let you pick a collection "
+    "(Instagram), or save the thread into your archive (X / Threads)."
 )
 
 
@@ -129,9 +132,33 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     # C) Normal path: extract URL
+    social = parse_social_url(text)
+    if social:
+        url, platform = social
+        print(
+            f"[telegram] social ingest starting chat={chat_id} url={url} platform={platform}",
+            flush=True,
+        )
+        status = await update.message.reply_text("Working on your link\n\n⏳ Reading link…")
+        progress = TelegramProgress(status)
+        result = await _run_ingest_social(
+            url,
+            chat_id=chat_id,
+            message_id=update.message.message_id,
+            on_progress=progress.notify,
+        )
+        print(
+            f"[telegram] social ingest finished chat={chat_id} ok={result.ok} "
+            f"platform={result.platform} count={result.post_count} error={result.error!r}",
+            flush=True,
+        )
+        await progress.finish(_format_result(result))
+        # No IG media worker for social posts; media stays as remote CDN URLs.
+        return
+
     url = parse_instagram_url(text)
     if not url:
-        print(f"[telegram] no Instagram URL in message chat={chat_id}", flush=True)
+        print(f"[telegram] no Instagram/X/Threads URL in message chat={chat_id}", flush=True)
         await update.message.reply_text(HELP_NO_URL)
         return
 

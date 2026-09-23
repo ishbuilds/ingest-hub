@@ -24,6 +24,7 @@ from ig_saves_manager.ingest.jobs import (
     list_failed as _list_failed_jobs,
 )
 from ig_saves_manager.ingest.models import IngestResult
+from ig_saves_manager.rag import index_saved_post, is_configured as rag_configured
 from ig_saves_manager.instagram_access import InstagramAccessError, fetch_media_from_url
 
 AUTO_SOURCE = "llm_auto"
@@ -303,6 +304,24 @@ def _ingest_pipeline(
         if not dry_run:
             _job_mark(conn, job_id, status="done", result_pk=post_pk)
             conn.commit()
+
+        # Embed caption + transcript into the shared post_chunks store so the
+        # reel is RAG-retrievable immediately. Runs as a separate non-fatal
+        # step after the job is committed; failures leave embedded_at NULL for
+        # the index_pending sweep to retry, and never fail the ingest.
+        if not dry_run and post_pk and rag_configured():
+            emit("embedding", "")
+            try:
+                index_saved_post(conn, post_pk)
+                conn.commit()
+                emit("embedded", f"pk={post_pk}")
+            except Exception as exc:  # noqa: BLE001
+                try:
+                    conn.rollback()
+                except Exception:  # noqa: BLE001
+                    pass
+                print(f"[ingest] embed failed pk={post_pk}: {exc}", flush=True)
+                emit("embedding_skipped", str(exc))
 
         emit("done", f"pk={post_pk}" if post_pk else "")
 

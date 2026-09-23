@@ -10,6 +10,7 @@ from ig_saves_manager.capture.state import DRY_RUN
 from ig_saves_manager.collections import create_collection, get_by_name, list_collections
 from ig_saves_manager.db import get_conn
 from ig_saves_manager.ingest.pipeline import ingest_instagram_url
+from ig_saves_manager.ingest.social import ingest_social_url, platform_of as social_platform_of
 
 
 def _check_auth(request: Request) -> bool:
@@ -91,6 +92,29 @@ async def http_ingest(request: Request):
     collection_name = body.get("collection_name")
     create_coll = body.get("create_collection", False)
     dry = body.get("dry_run", DRY_RUN)
+
+    # X / Threads URLs go through the social ingestion path (no collections).
+    if social_platform_of(url):
+        result = await asyncio.to_thread(
+            ingest_social_url,
+            url,
+            source="api",
+            dry_run=dry,
+        )
+        if not result.ok:
+            err = result.error or "Unknown error"
+            status = 400 if "Could not read" in err or "Invalid URL" in err else 502
+            return JSONResponse({"ok": False, "error": err, "dry_run": result.dry_run}, status_code=status)
+        return JSONResponse({
+            "ok": True,
+            "job_id": result.job_id,
+            "platform": result.platform,
+            "post_count": result.post_count,
+            "post_url": result.post_url,
+            "author": result.author_username,
+            "already_existed": result.already_existed,
+            "dry_run": result.dry_run,
+        })
 
     result = await asyncio.to_thread(
         ingest_instagram_url,

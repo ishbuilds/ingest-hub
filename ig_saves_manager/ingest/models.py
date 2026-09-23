@@ -19,3 +19,7 @@ class IngestResult:
     dry_run: bool = False
     dry_run_data: dict | None = None
     reasoning: str | None = None
+    # Social ingestion (X / Threads) extras — None for Instagram.
+    platform: str | None = None          # "x" | "threads"
+    post_count: int | None = None        # number of posts stored from the thread
+    post_url: str | None = None          # canonical URL of the root post

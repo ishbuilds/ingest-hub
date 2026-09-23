@@ -24,6 +24,7 @@ from ig_saves_manager.collections import (
 )
 from ig_saves_manager.db import get_conn
 from ig_saves_manager.ingest.pipeline import ingest_instagram_url, parse_instagram_url
+from ig_saves_manager.ingest.social import ingest_social_url, parse_social_url
 
 
 DRY_RUN = False
@@ -56,6 +57,18 @@ def _media_type_label(media_type: int | None) -> str:
 def _format_result(result) -> str:
     if not result.ok:
         return result.error or "Something went wrong"
+    # Social ingestion (X / Threads) — no IG code/reel URL.
+    if result.platform in ("x", "threads"):
+        label = "X" if result.platform == "x" else "Threads"
+        count = result.post_count or 1
+        if result.already_existed:
+            prefix = f"Already in archive (updated) — {count} post(s)"
+        else:
+            prefix = f"Saved {count} post(s) from {label}"
+        text = f"{prefix}\n@{result.author_username} · {label}\n{result.post_url or ''}"
+        if result.dry_run:
+            text = f"DRY RUN — {text}"
+        return text
     label = _media_type_label(result.media_type)
     ig_url = f"https://www.instagram.com/reel/{result.code}/" if result.code else ""
     if result.already_existed:
@@ -151,6 +164,25 @@ async def _run_ingest(
         collection_id=collection_id,
         collection_name=collection_name,
         create_collection=create_collection,
+        source="telegram",
+        telegram_chat_id=chat_id,
+        telegram_message_id=message_id,
+        dry_run=DRY_RUN,
+        on_progress=on_progress,
+    )
+
+
+async def _run_ingest_social(
+    url: str,
+    *,
+    chat_id: int | None = None,
+    message_id: int | None = None,
+    on_progress=None,
+):
+    """Telegram entry for X / Threads URLs — shares the progress flow."""
+    return await asyncio.to_thread(
+        ingest_social_url,
+        url,
         source="telegram",
         telegram_chat_id=chat_id,
         telegram_message_id=message_id,
