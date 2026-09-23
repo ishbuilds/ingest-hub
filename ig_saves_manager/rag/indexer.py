@@ -190,3 +190,36 @@ def index_pending(conn, limit: int = 50) -> dict:
 
     conn.commit()
     return {"social": social_ok, "saved": saved_ok}
+
+
+def reindex_all(conn, *, batch_limit: int = 100) -> dict:
+    """Re-embed the entire archive with the currently configured model.
+
+    Use this after switching embedding model/provider so every chunk is in the
+    new model's space. It invalidates `embedded_at` on both tables, drops all
+    existing chunks, then runs the pending sweep in batches until nothing is
+    left. Safe to re-run / resume — already-embedded rows are skipped.
+
+    For a model with a DIFFERENT dimension, run the column-dimension migration
+    (ALTER post_chunks.embedding) BEFORE calling this, and set
+    EMBEDDING_DIMENSIONS to match.
+    """
+    if not is_configured():
+        return {"social": 0, "saved": 0, "skipped": "embeddings not configured"}
+
+    with conn.cursor() as cur:
+        cur.execute("UPDATE social_posts SET embedded_at = NULL")
+        cur.execute("UPDATE saved_posts SET embedded_at = NULL")
+        cur.execute("TRUNCATE post_chunks")
+    conn.commit()
+
+    total = {"social": 0, "saved": 0}
+    while True:
+        batch = index_pending(conn, limit=batch_limit)
+        if batch.get("skipped"):
+            return {**total, "skipped": batch["skipped"]}
+        if batch["social"] == 0 and batch["saved"] == 0:
+            break
+        total["social"] += batch["social"]
+        total["saved"] += batch["saved"]
+    return total

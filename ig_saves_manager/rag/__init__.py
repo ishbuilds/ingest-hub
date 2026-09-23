@@ -23,6 +23,7 @@ from ig_saves_manager.rag.indexer import (
     index_saved_post,
     index_social_post,
     index_pending,
+    reindex_all,
 )
 from ig_saves_manager.rag.retrieval import retrieve
 
@@ -37,5 +38,6 @@ __all__ = [
     "index_saved_post",
     "index_social_post",
     "is_configured",
+    "reindex_all",
     "retrieve",
 ]

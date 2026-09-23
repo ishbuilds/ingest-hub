@@ -67,24 +67,37 @@ def _get_embeddings():
     if EMBEDDING_PROVIDER == "ollama":
         return _ollama_embeddings()
     if EMBEDDING_PROVIDER == "azure":
-        # Azure embeddings need a deployment name; reuse the chat deployment
-        # only if the operator sets EMBEDDING_AZURE_DEPLOYMENT.
+        # Azure OpenAI / Azure AI Foundry embeddings. Supports a separate
+        # deployment/resource from the chat classifier via EMBEDDING_AZURE_*;
+        # falls back to the chat AZURE_OPENAI_* values when unset.
         deploy = os.environ.get("EMBEDDING_AZURE_DEPLOYMENT", "").strip()
         if not deploy:
             return None
-        from langchain_openai import AzureOpenAIEmbeddings
         from ig_saves_manager.agent.llm import (
             AZURE_OPENAI_API_KEY,
             AZURE_OPENAI_ENDPOINT,
             AZURE_OPENAI_API_VERSION,
         )
-        if not (AZURE_OPENAI_API_KEY and AZURE_OPENAI_ENDPOINT):
+        endpoint = (
+            os.environ.get("EMBEDDING_AZURE_ENDPOINT", "").strip()
+            or AZURE_OPENAI_ENDPOINT
+        )
+        api_key = (
+            os.environ.get("EMBEDDING_AZURE_API_KEY", "").strip()
+            or AZURE_OPENAI_API_KEY
+        )
+        api_version = (
+            os.environ.get("EMBEDDING_AZURE_API_VERSION", "").strip()
+            or AZURE_OPENAI_API_VERSION
+        )
+        if not (api_key and endpoint):
             return None
+        from langchain_openai import AzureOpenAIEmbeddings
         return AzureOpenAIEmbeddings(
             azure_deployment=deploy,
-            azure_endpoint=AZURE_OPENAI_ENDPOINT,
-            api_key=AZURE_OPENAI_API_KEY,
-            api_version=AZURE_OPENAI_API_VERSION,
+            azure_endpoint=endpoint,
+            api_key=api_key,
+            api_version=api_version,
             dimensions=EMBEDDING_DIMENSIONS,
         )
     return None
