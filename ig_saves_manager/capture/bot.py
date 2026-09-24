@@ -1,5 +1,6 @@
 """Telegram message handlers."""
 import asyncio
+import re
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
@@ -29,6 +30,33 @@ HELP_NO_URL = (
     "• X (twitter) post or thread → saved to your social archive\n"
     "• Threads post → saved to your social archive\n\n"
     "Commands: /collections · /cancel · /help"
+)
+
+# Detect any http(s) URL in free text (to distinguish "unsupported link"
+# from "no link at all").
+_ANY_URL_RE = re.compile(
+    r"https?://[^\s<>\"]+[^\s<>\".,;:!?)]",
+    re.IGNORECASE,
+)
+
+# X article URLs (x.com/i/article/<id>) — login-gated, cannot be fetched
+# anonymously.  The carrying status post URL works instead.
+_X_ARTICLE_RE = re.compile(
+    r"https?://(?:www\.|m\.|mobile\.)?(?:x\.com|twitter\.com)/i/article/\d+",
+    re.IGNORECASE,
+)
+
+_UNSUPPORTED_URL_ERROR = (
+    "That link isn't supported. I can save:\n\n"
+    "• Instagram posts/reels/carousels\n"
+    "• X (Twitter) posts and threads\n"
+    "• Threads posts"
+)
+
+_X_ARTICLE_ERROR = (
+    "X Articles can't be read without logging in, and this bot never logs in. "
+    "Send the post that links to the article instead "
+    "(x.com/<user>/status/<id>) and I'll save it."
 )
 
 
@@ -162,6 +190,15 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     url = parse_instagram_url(text)
     if not url:
+        # The message contains a URL but not one we support.
+        if _X_ARTICLE_RE.search(text):
+            print(f"[telegram] rejected x article URL chat={chat_id}", flush=True)
+            await update.message.reply_text(_X_ARTICLE_ERROR)
+            return
+        if _ANY_URL_RE.search(text):
+            print(f"[telegram] unsupported URL chat={chat_id}", flush=True)
+            await update.message.reply_text(_UNSUPPORTED_URL_ERROR)
+            return
         print(f"[telegram] no URL in message chat={chat_id}", flush=True)
         await update.message.reply_text(HELP_NO_URL)
         return
