@@ -1,0 +1,67 @@
+# Agent guide for `ig-saves-manager`
+
+Read this file first, then `README.md` and `TAKEOVER.md`. This repository owns
+capture and ingestion for the shared Second Brain database; the sibling
+`my-brain-hub` repository owns the authenticated browser/API experience.
+
+## Current responsibilities
+
+- Accept links through Telegram, the HTTP API, or the CLI. Telegram dispatches
+  all supported sources; the current HTTP API dispatches Instagram and
+  X/Threads only; the CLI entry point is Instagram-specific.
+- Ingest Instagram posts/reels/carousels, X and Threads posts/threads, and
+  generic web articles.
+- Write source records, ingest audit rows, initial collection assignments, and
+  shared pgvector chunks to Supabase Postgres.
+- Persist Instagram thumbnails and X/Threads images to S3-compatible storage.
+- Classify Instagram saves with the LangGraph collection agent when no explicit
+  collection is supplied.
+- Backfill/rebuild embeddings with `reindex.py`.
+
+## Non-negotiable rules
+
+- Treat `saved_posts.pk`, `(social_posts.platform, social_posts.post_id)`, and
+  `web_clips.id` as stable source identities. Preserve idempotent upserts.
+- Apply SQL files in migration-number order. The repository has no migration
+  ledger, so confirm applied schema by introspection before production changes.
+- Keep Instagram lookup public-first with lazy authenticated fallback.
+- Keep explicit collection choices deterministic. LLM failure must not abort a
+  successful Instagram metadata ingest; use the Inbox fallback.
+- Keep embedding failures non-fatal. Rows with `embedded_at IS NULL` are the
+  retry/backfill contract.
+- Do not mix live and dry-run agent requests concurrently: dry-run state is
+  process-global in `agent/tools.py`.
+- Object-storage work is best-effort and in-process after capture. The batch
+  workers are the recovery path; there is no durable queue.
+- Never commit `.env`, credentials, session cookies, tokens, private archive
+  data, or provider responses containing sensitive data.
+- Add focused tests for behavior changes. Do not run live Instagram, Telegram,
+  database, storage, or model evaluations without confirming the target.
+
+## Source map
+
+- `ig_saves_manager/ingest/` — Instagram, social, and web ingest flows plus job
+  bookkeeping.
+- `ig_saves_manager/capture/` — Telegram polling, Starlette API, progress, and
+  background media triggers.
+- `ig_saves_manager/agent/` — LangGraph collection classifier and tools.
+- `ig_saves_manager/media/` — Instagram and social-media download workers plus
+  S3-compatible storage helpers.
+- `ig_saves_manager/rag/` — chunking, provider-switched embeddings, indexing,
+  and vector retrieval.
+- `xthread2md/` — vendored X/Threads fetch, normalization, Markdown, and article
+  rendering.
+- `migrations/` — additive schema changes shared with MyBrainHub.
+- `tests/` — hermetic unit/regression coverage; `evals/` requires configured
+  external services and is not a unit-test suite.
+
+## Safe local checks
+
+```powershell
+uv sync --frozen
+uv run python -m unittest discover -s tests -v
+```
+
+Use `uv run capture.py --dry-run` only when external provider access is
+intended. `evals/agent_smoke.py` and `evals/social_rag_smoke.py` contact a real
+database and model/provider.
