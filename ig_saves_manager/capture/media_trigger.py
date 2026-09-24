@@ -2,6 +2,7 @@
 import asyncio
 
 from ig_saves_manager.media.worker import process_post_media
+from ig_saves_manager.media.social_worker import process_social_media
 
 
 # asyncio only holds weak references to tasks, so a fire-and-forget task can be
@@ -48,5 +49,49 @@ def schedule_media(result, progress=None) -> None:
     if not (result.ok and not result.dry_run and result.pk):
         return
     task = asyncio.create_task(_trigger_media_worker(result.pk, progress))
+    _pending_tasks.add(task)
+    task.add_done_callback(_pending_tasks.discard)
+
+
+async def _trigger_social_media_worker(
+    platform: str, thread_root_id: str, progress=None
+) -> None:
+    """Download and upload images for a social post thread."""
+    if progress is not None:
+        progress.notify("downloading_media")
+    try:
+        stats = await asyncio.to_thread(
+            process_social_media, platform, thread_root_id
+        )
+        print(
+            f"[social-media] {platform}:{thread_root_id} "
+            f"uploaded={stats.images_uploaded} "
+            f"skipped={stats.images_skipped_existing} "
+            f"failures={stats.image_failures}",
+            flush=True,
+        )
+        if progress is not None:
+            await progress.append(_summarize(stats))
+    except Exception as exc:
+        print(
+            f"[social-media] {platform}:{thread_root_id} worker error: {exc}",
+            flush=True,
+        )
+        if progress is not None:
+            await progress.append("⚠️ Image download failed")
+
+
+def schedule_social_media(
+    platform: str, thread_root_id: str, progress=None
+) -> None:
+    """Schedule the social media worker for a successful social ingest.
+
+    Images are downloaded and uploaded to Storj; videos stay as CDN URLs.
+    """
+    if not platform or not thread_root_id:
+        return
+    task = asyncio.create_task(
+        _trigger_social_media_worker(platform, thread_root_id, progress)
+    )
     _pending_tasks.add(task)
     task.add_done_callback(_pending_tasks.discard)

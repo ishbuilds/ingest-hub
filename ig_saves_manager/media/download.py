@@ -119,3 +119,30 @@ def download_image_public_first(
             user_agent,
             authenticated=True,
         )
+
+
+def download_social_image(
+    url: str, timeout_s: float, user_agent: str
+) -> tuple[bytes, str]:
+    """Download an image from X / Threads CDN.
+
+    Unlike Instagram, these CDNs don't require Referer/Origin headers or
+    authenticated fallbacks — a plain GET with a browser UA works.
+    """
+    headers = {
+        "User-Agent": user_agent,
+        "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    try:
+        with urlopen(Request(url, headers=headers), timeout=timeout_s) as resp:
+            ct = resp.headers.get("Content-Type", "image/jpeg")
+            base_ct = ct.split(";", 1)[0].strip().lower()
+            if base_ct and not base_ct.startswith("image/"):
+                raise ValueError(f"Unexpected Content-Type: {base_ct!r}")
+            data = resp.read()
+            if not data:
+                raise ValueError("Empty response body")
+            return data, ct
+    except HTTPError as exc:
+        raise Exception(f"HTTP {exc.code} — {exc.reason}") from exc

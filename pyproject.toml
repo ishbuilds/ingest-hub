@@ -17,6 +17,9 @@ dependencies = [
     "langchain-ollama>=0.2",
     "langsmith>=0.1",
     "minio>=7.0.0",
+    # Web clipping: extract full article content from any URL.
+    "trafilatura>=2.0",
+    "html2text>=2024.2",
     # Vendored xthread2md: stdlib-only for X; Threads needs a browser-like
     # TLS fingerprint to fetch public pages without a login.
     "curl-cffi>=0.7",
