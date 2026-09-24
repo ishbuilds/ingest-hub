@@ -25,7 +25,6 @@ from ig_saves_manager.collections import (
 from ig_saves_manager.db import get_conn
 from ig_saves_manager.ingest.pipeline import ingest_instagram_url, parse_instagram_url
 from ig_saves_manager.ingest.social import ingest_social_url, parse_social_url
-from ig_saves_manager.ingest.webclip import ingest_web_url, parse_web_url
 
 
 DRY_RUN = False
@@ -58,16 +57,6 @@ def _media_type_label(media_type: int | None) -> str:
 def _format_result(result) -> str:
     if not result.ok:
         return result.error or "Something went wrong"
-    # Web clip ingestion.
-    if result.platform == "web":
-        if result.already_existed:
-            prefix = "Already in archive (updated)"
-        else:
-            prefix = "Clipped from web"
-        text = f"{prefix}\n{result.author_username} · Web\n{result.post_url or ''}"
-        if result.dry_run:
-            text = f"DRY RUN — {text}"
-        return text
     # Social ingestion (X / Threads) — no IG code/reel URL.
     if result.platform in ("x", "threads"):
         label = "X" if result.platform == "x" else "Threads"
@@ -193,25 +182,6 @@ async def _run_ingest_social(
     """Telegram entry for X / Threads URLs — shares the progress flow."""
     return await asyncio.to_thread(
         ingest_social_url,
-        url,
-        source="telegram",
-        telegram_chat_id=chat_id,
-        telegram_message_id=message_id,
-        dry_run=DRY_RUN,
-        on_progress=on_progress,
-    )
-
-
-async def _run_ingest_web(
-    url: str,
-    *,
-    chat_id: int | None = None,
-    message_id: int | None = None,
-    on_progress=None,
-):
-    """Telegram entry for generic web URLs — shares the progress flow."""
-    return await asyncio.to_thread(
-        ingest_web_url,
         url,
         source="telegram",
         telegram_chat_id=chat_id,

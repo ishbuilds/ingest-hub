@@ -7,11 +7,11 @@ were not inspected.
 
 ## What this service owns
 
-The service captures Instagram, X/Threads, and generic web content; writes the
+The service captures Instagram and X/Threads content; writes the
 shared Supabase schema; performs initial Instagram collection assignment;
 persists selected media; and builds the shared pgvector retrieval index.
 MyBrainHub is the downstream authenticated API/UI and owns later organization,
-notes, browsing, chat presentation, and deletion of social/web records.
+notes, browsing, chat presentation, and deletion of social records.
 
 ## End-to-end flows
 
@@ -35,14 +35,6 @@ notes, browsing, chat presentation, and deletion of social/web records.
 4. Attempt per-part embedding; leave null `embedded_at` values for backfill.
 5. Record the root post on `ingest_jobs` and optionally persist images.
 
-### Web articles
-
-1. Reject dedicated social/Instagram routes and unsupported X article shells.
-2. Fetch with a browser TLS fingerprint, extract main content/metadata with
-   Trafilatura, and convert it to Markdown.
-3. Upsert `web_clips` using a deterministic URL hash.
-4. Attempt embedding and record `result_web_clip_id` on the ingest job.
-
 ## Key invariants and risks
 
 - The schema is shared with MyBrainHub and has no migration ledger. Confirm
@@ -60,16 +52,12 @@ notes, browsing, chat presentation, and deletion of social/web records.
   or network failures can trigger an upload attempt.
 - Health is liveness-only and public. It does not verify Postgres, Telegram,
   Instagram, storage, or model providers.
-- X `/i/article/...` URLs cannot be fetched anonymously; send the carrying
-  status URL so FxTwitter can return the article body.
-- `web_clip_collections.web_clip_id` is not declared as a foreign key in
-  migration `007`; deletion is therefore handled explicitly by MyBrainHub.
 
 ## Verification state
 
 Present tests cover Instagram public/fallback behavior, media triggering and
 downloads, progress reporting, and multi-part social ingest. There are no
-hermetic database integration tests for the complete Instagram/social/web +
+hermetic database integration tests for the complete Instagram/social +
 embedding transaction paths.
 
 On 2026-09-23:
@@ -104,5 +92,5 @@ On 2026-09-23:
   isolation planned?
 - Who runs failed-ingest replay, media backfills, and embedding backfills, and
   on what schedule?
-- Are social posts and web clips meant to receive automatic collection
-  assignment during ingestion, or only later through MyBrainHub?
+- Are social posts meant to receive automatic collection assignment during
+  ingestion, or only later through MyBrainHub?

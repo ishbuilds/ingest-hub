@@ -15,22 +15,19 @@ from ig_saves_manager.capture.state import (
     _get_cached_collections_sync,
     _run_ingest,
     _run_ingest_social,
-    _run_ingest_web,
     _search_collections_sync,
     DRY_RUN,
     pending,
 )
 from ig_saves_manager.ingest.pipeline import parse_instagram_url
 from ig_saves_manager.ingest.social import parse_social_url
-from ig_saves_manager.ingest.webclip import parse_web_url
 
 
 HELP_NO_URL = (
     "Send a link to save it to your archive:\n\n"
     "• Instagram post/reel → auto-filed by topic\n"
     "• X (twitter) post or thread → saved to your social archive\n"
-    "• Threads post → saved to your social archive\n"
-    "• Any other web link → full article extracted and clipped\n\n"
+    "• Threads post → saved to your social archive\n\n"
     "Commands: /collections · /cancel · /help"
 )
 
@@ -165,31 +162,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     url = parse_instagram_url(text)
     if not url:
-        # Not Instagram — check for a generic web URL to clip.
-        web_url = parse_web_url(text)
-        if web_url:
-            print(
-                f"[telegram] web clip starting chat={chat_id} url={web_url}",
-                flush=True,
-            )
-            status = await update.message.reply_text(
-                "Clipping web page\n\n⏳ Fetching article…"
-            )
-            progress = TelegramProgress(status, header="Clipping web page")
-            result = await _run_ingest_web(
-                web_url,
-                chat_id=chat_id,
-                message_id=update.message.message_id,
-                on_progress=progress.notify,
-            )
-            print(
-                f"[telegram] web clip finished chat={chat_id} ok={result.ok} "
-                f"clip_id={result.code} error={result.error!r}",
-                flush=True,
-            )
-            await progress.finish(_format_result(result))
-            return
-
         print(f"[telegram] no URL in message chat={chat_id}", flush=True)
         await update.message.reply_text(HELP_NO_URL)
         return

@@ -95,59 +95,6 @@ def _mark_social_embedded(conn, platform, post_id) -> None:
         )
 
 
-def index_web_clip(conn, clip_id: str) -> int:
-    """Chunk + embed one web_clips row. Returns the number of chunks stored."""
-    if not is_configured():
-        return 0
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT url, title, author, site_name, domain, published_date,
-                   content_markdown, language
-            FROM web_clips
-            WHERE id=%s
-            """,
-            (clip_id,),
-        )
-        row = cur.fetchone()
-    if not row:
-        return 0
-    url, title, author, site_name, domain, published_date, content_md, lang = row
-    # Prepend the title so the title itself is searchable.
-    content = f"# {title}\n\n{(content_md or '').strip()}".strip()
-    chunks = chunk_text(content)
-    if not chunks:
-        _mark_web_clip_embedded(conn, clip_id)
-        return 0
-    vectors = embed_texts(chunks)
-    if len(vectors) != len(chunks):
-        raise RuntimeError("embedding count mismatch")
-    meta = {
-        "title": title,
-        "author": author,
-        "site_name": site_name,
-        "domain": domain,
-        "platform": "web",
-        "published_date": published_date.isoformat() if published_date else None,
-    }
-    _upsert_chunks(
-        conn,
-        source_table="web_clips",
-        source_ref=clip_id,
-        source_url=url,
-        chunks=chunks,
-        metas=[meta for _ in chunks],
-        vectors=vectors,
-    )
-    _mark_web_clip_embedded(conn, clip_id)
-    return len(chunks)
-
-
-def _mark_web_clip_embedded(conn, clip_id) -> None:
-    with conn.cursor() as cur:
-        cur.execute("UPDATE web_clips SET embedded_at=now() WHERE id=%s", (clip_id,))
-
-
 def index_saved_post(conn, pk: int) -> int:
     """Chunk + embed one saved_posts row (caption + transcript). Returns chunk count."""
     if not is_configured():
@@ -198,9 +145,9 @@ def _mark_saved_embedded(conn, pk) -> None:
 
 
 def index_pending(conn, limit: int = 50) -> dict:
-    """Embed social + saved + web_clip rows that have no chunks yet. Returns a summary."""
+    """Embed social + saved rows that have no chunks yet. Returns a summary."""
     if not is_configured():
-        return {"social": 0, "saved": 0, "web": 0, "skipped": "embeddings not configured"}
+        return {"social": 0, "saved": 0, "skipped": "embeddings not configured"}
 
     with conn.cursor() as cur:
         cur.execute(
@@ -224,17 +171,6 @@ def index_pending(conn, limit: int = 50) -> dict:
             (limit,),
         )
         saved_rows = cur.fetchall()
-        cur.execute(
-            """
-            SELECT id FROM web_clips
-            WHERE embedded_at IS NULL
-              AND COALESCE(content_markdown, '') <> ''
-            ORDER BY clipped_at ASC
-            LIMIT %s
-            """,
-            (limit,),
-        )
-        web_rows = cur.fetchall()
 
     social_ok = 0
     for platform, post_id in social_rows:
@@ -252,16 +188,8 @@ def index_pending(conn, limit: int = 50) -> dict:
         except Exception as exc:  # noqa: BLE001
             print(f"[rag] index saved_posts pk={pk} failed: {exc}", flush=True)
 
-    web_ok = 0
-    for (clip_id,) in web_rows:
-        try:
-            index_web_clip(conn, clip_id)
-            web_ok += 1
-        except Exception as exc:  # noqa: BLE001
-            print(f"[rag] index web_clips id={clip_id} failed: {exc}", flush=True)
-
     conn.commit()
-    return {"social": social_ok, "saved": saved_ok, "web": web_ok}
+    return {"social": social_ok, "saved": saved_ok}
 
 
 def reindex_all(conn, *, batch_limit: int = 100) -> dict:
@@ -282,18 +210,16 @@ def reindex_all(conn, *, batch_limit: int = 100) -> dict:
     with conn.cursor() as cur:
         cur.execute("UPDATE social_posts SET embedded_at = NULL")
         cur.execute("UPDATE saved_posts SET embedded_at = NULL")
-        cur.execute("UPDATE web_clips SET embedded_at = NULL")
         cur.execute("TRUNCATE post_chunks")
     conn.commit()
 
-    total = {"social": 0, "saved": 0, "web": 0}
+    total = {"social": 0, "saved": 0}
     while True:
         batch = index_pending(conn, limit=batch_limit)
         if batch.get("skipped"):
             return {**total, "skipped": batch["skipped"]}
-        if batch["social"] == 0 and batch["saved"] == 0 and batch["web"] == 0:
+        if batch["social"] == 0 and batch["saved"] == 0:
             break
         total["social"] += batch["social"]
         total["saved"] += batch["saved"]
-        total["web"] += batch["web"]
     return total

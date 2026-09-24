@@ -22,7 +22,6 @@ from ig_saves_manager.rag.embeddings import (
 from ig_saves_manager.rag.indexer import (
     index_saved_post,
     index_social_post,
-    index_web_clip,
     index_pending,
     reindex_all,
 )
@@ -38,7 +37,6 @@ __all__ = [
     "index_pending",
     "index_saved_post",
     "index_social_post",
-    "index_web_clip",
     "is_configured",
     "reindex_all",
     "retrieve",

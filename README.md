@@ -10,13 +10,12 @@ stored in Supabase Postgres for the sibling MyBrainHub application.
 | Source | Fetch path | Stored as |
 | --- | --- | --- |
 | Instagram posts, reels, carousels | `instagrapi`, public GraphQL first and authenticated fallback | `saved_posts`, `saved_post_resources` |
-| X posts, threads, and linked long-form articles | vendored `xthread2md` with FxTwitter | `social_posts` (one row per thread part) |
+| X posts, threads | vendored `xthread2md` with FxTwitter | `social_posts` (one row per thread part) |
 | Threads posts | vendored `xthread2md` Threads provider | `social_posts` |
-| Generic web articles | `curl-cffi` + Trafilatura + html2text | `web_clips` |
 
-All three content families can be embedded into the shared `post_chunks` table.
-Instagram saves use `saved_post_collections`; X/Threads and web clips use their
-own junction tables against the same `collections` taxonomy.
+All content families can be embedded into the shared `post_chunks` table.
+Instagram saves use `saved_post_collections`; X/Threads posts use
+`social_post_collections` against the same `collections` taxonomy.
 
 ## Runtime shape
 
@@ -27,7 +26,6 @@ Telegram / HTTP / CLI
 capture + ingest dispatch
   | Instagram -> instagrapi
   | X/Threads -> xthread2md providers
-  | Web        -> Trafilatura extraction
         |
         +------> Supabase Postgres
         |          posts, clips, resources, collections,
@@ -86,7 +84,10 @@ Notes:
   `app.minio_bucket` for legacy-key backfill. Set it deliberately before that
   migration if legacy rows exist.
 - Migration `005` enables pgvector and creates `social_posts` and
-  `post_chunks`; `006` adds social collection membership; `007` adds web clips.
+  `post_chunks`; `006` adds social collection membership.
+  Migration `007` created `web_clips` and `web_clip_collections` but the
+  pipeline no longer writes to them; the tables remain in the database for
+  potential future use.
 - There is no migration ledger. Inspect the target schema before production
   migration or repair work.
 
@@ -128,9 +129,7 @@ provision Supabase/Postgres, object storage, Telegram, or a model service.
 Instagram requests may include `collection_id`, `collection_name`,
 `create_collection`, and `dry_run`. With no explicit collection, the LangGraph
 agent selects or creates a topic collection and falls back to Inbox on failure.
-X/Threads capture stores content for later organization in MyBrainHub. Generic
-web clipping currently exists only in the Telegram flow and direct Python API,
-not `/v1/ingest`.
+X/Threads capture stores content for later organization in MyBrainHub.
 
 ## Retrieval and AI
 

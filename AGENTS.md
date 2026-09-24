@@ -9,8 +9,7 @@ capture and ingestion for the shared Second Brain database; the sibling
 - Accept links through Telegram, the HTTP API, or the CLI. Telegram dispatches
   all supported sources; the current HTTP API dispatches Instagram and
   X/Threads only; the CLI entry point is Instagram-specific.
-- Ingest Instagram posts/reels/carousels, X and Threads posts/threads, and
-  generic web articles.
+- Ingest Instagram posts/reels/carousels, X and Threads posts/threads.
 - Write source records, ingest audit rows, initial collection assignments, and
   shared pgvector chunks to Supabase Postgres.
 - Persist Instagram thumbnails and X/Threads images to S3-compatible storage.
@@ -20,8 +19,8 @@ capture and ingestion for the shared Second Brain database; the sibling
 
 ## Non-negotiable rules
 
-- Treat `saved_posts.pk`, `(social_posts.platform, social_posts.post_id)`, and
-  `web_clips.id` as stable source identities. Preserve idempotent upserts.
+- Treat `saved_posts.pk` and `(social_posts.platform, social_posts.post_id)`
+  as stable source identities. Preserve idempotent upserts.
 - Apply SQL files in migration-number order. The repository has no migration
   ledger, so confirm applied schema by introspection before production changes.
 - Keep Instagram lookup public-first with lazy authenticated fallback.
@@ -40,7 +39,7 @@ capture and ingestion for the shared Second Brain database; the sibling
 
 ## Source map
 
-- `ig_saves_manager/ingest/` — Instagram, social, and web ingest flows plus job
+- `ig_saves_manager/ingest/` — Instagram and social ingest flows plus job
   bookkeeping.
 - `ig_saves_manager/capture/` — Telegram polling, Starlette API, progress, and
   background media triggers.
@@ -49,7 +48,7 @@ capture and ingestion for the shared Second Brain database; the sibling
   S3-compatible storage helpers.
 - `ig_saves_manager/rag/` — chunking, provider-switched embeddings, indexing,
   and vector retrieval.
-- `xthread2md/` — vendored X/Threads fetch, normalization, Markdown, and article
+- `xthread2md/` — vendored X/Threads fetch, normalization, and Markdown
   rendering.
 - `migrations/` — additive schema changes shared with MyBrainHub.
 - `tests/` — hermetic unit/regression coverage; `evals/` requires configured
