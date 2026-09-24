@@ -18,8 +18,9 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote as urlquote
 from urllib.request import Request, urlopen
 
+from ..article import render_article_content
 from ..errors import FetchError, TweetNotFoundError
-from ..models import Author, MediaItem, Thread, Tweet
+from ..models import Article, Author, MediaItem, Thread, Tweet
 from ..urls import ParsedUrl
 from .base import ThreadProvider
 
@@ -131,19 +132,64 @@ def _tweet_from_payload(payload: Dict[str, Any], _depth: int = 0) -> Tweet:
         avatar_url=author_data.get("avatar_url"),
         verified=bool(verification.get("verified")),
     )
+    article = _article_from_payload(payload.get("article"))
+    if article and re.fullmatch(r"https?://\S+", (text or "").strip()):
+        # Article posts carry only the article's t.co redirect as their
+        # text; the article block renders the real content, so drop the
+        # bare link to keep titles and documents clean.
+        text = ""
+    media = _media_from_payload(payload)
+    if article and article.cover_image_url:
+        # Surface the cover as a regular photo so it renders in the media
+        # section and gets archived by the media worker.
+        if all(m.url != article.cover_image_url for m in media):
+            media.append(
+                MediaItem(
+                    kind="photo",
+                    url=article.cover_image_url,
+                    thumbnail_url=article.cover_image_url,
+                )
+            )
     return Tweet(
         id=str(payload.get("id", "")),
         url=payload.get("url") or "",
         author=author,
         created_at=_parse_created_at(payload.get("created_at")),
         text=text,
-        media=_media_from_payload(payload),
+        media=media,
         likes=_safe_int(payload.get("likes")),
         reposts=_safe_int(payload.get("retweets")),
         replies=_safe_int(payload.get("replies")),
         views=_safe_int(payload.get("views")),
         lang=payload.get("lang"),
         quote=_tweet_from_payload(quote_payload, _depth + 1) if quote_payload else None,
+        article=article,
+    )
+
+
+def _article_from_payload(data: Any) -> Optional[Article]:
+    """Parse the FxTwitter ``article`` object attached to a post payload.
+
+    Only present when the post carries a long-form X Article. ``content``
+    holds the Draft.js-style body (``content_state`` on some payloads).
+    """
+    if not isinstance(data, dict):
+        return None
+    article_id = str(data.get("id") or "")
+    title = data.get("title") or ""
+    content = data.get("content") or data.get("content_state") or {}
+    body = render_article_content(content, data.get("media_entities") or [])
+    if not article_id or not (title or body):
+        return None
+    cover = data.get("cover_media") or data.get("cover_media_results") or {}
+    cover_url = (cover.get("media_info") or {}).get("original_img_url")
+    return Article(
+        id=article_id,
+        title=title,
+        preview_text=data.get("preview_text"),
+        created_at=data.get("created_at"),
+        cover_image_url=cover_url,
+        body_markdown=body,
     )
 
 

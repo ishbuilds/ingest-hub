@@ -36,13 +36,56 @@ _GENERIC_URL_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Domains handled by dedicated ingest paths — don't clip these.
+# Domains that should NEVER be clipped (require auth, dedicated handling).
+# X / Threads / Twitter are NOT here — their tweet/thread URLs are filtered
+# by _X_URL_RE / _THREADS_URL_RE pattern checks instead. Other X pages that
+# fall through (like /i/article/...) are login-walled; they are rejected with
+# a clear message rather than stored as JS-shell garbage.
 _SKIP_DOMAINS = {
     "instagram.com", "www.instagram.com",
-    "x.com", "twitter.com", "www.x.com", "www.twitter.com",
-    "fxtwitter.com", "vxtwitter.com", "fixupx.com",
-    "threads.com", "threads.net", "www.threads.com", "www.threads.net",
 }
+
+# X article URLs (x.com/i/article/<id>). X login-gates articles: the anonymous
+# web client never even calls the article API, and the guest-token GraphQL
+# route is dead, so these can never be clipped. The carrying post URL
+# (x.com/<user>/status/<id>) works — FxTwitter exposes the full article body
+# on it — which is what the error message steers the user towards.
+_X_ARTICLE_RE = re.compile(
+    r"https?://(?:www\.|m\.|mobile\.)?(?:x\.com|twitter\.com)/i/article/\d+",
+    re.IGNORECASE,
+)
+_X_ARTICLE_ERROR = (
+    "X Articles can't be read without logging in, and this bot never logs in. "
+    "Send the post that links to the article instead "
+    "(x.com/<user>/status/<id>) and I'll save the full article from it."
+)
+
+# X serves an anonymous JS shell ("We're unable to show this content…") for
+# every non-status page. If such a page slips past pattern checks, detect the
+# shell text and fail instead of storing it.
+_X_SHELL_DOMAINS = {
+    "x.com", "www.x.com", "m.x.com", "mobile.x.com",
+    "twitter.com", "www.twitter.com",
+}
+_X_SHELL_MARKERS = (
+    "we're unable to show this content",
+    "we’re unable to show this content",
+    "this page doesn't exist",
+    "this page doesn’t exist",
+    "javascript is not available",
+    "javascript is disabled",
+)
+
+
+def _is_x_article(url: str) -> bool:
+    """True for X article URLs (x.com/i/article/...)."""
+    return bool(_X_ARTICLE_RE.match(url))
+
+
+def _looks_like_x_shell(text: str) -> bool:
+    """True when the extracted text is X's anonymous login-wall shell."""
+    low = (text or "").lower()
+    return any(marker in low for marker in _X_SHELL_MARKERS)
 
 # Shared html2text converter (reusable, no per-call state).
 _H2T = html2text.HTML2Text()
@@ -178,8 +221,20 @@ def ingest_web_url(
             conn.commit()
             emit("job_created", str(job_id))
 
-        # ── Fetch with curl-cffi (browser TLS fingerprint) ──────────
+        # X Articles are login-gated — X serves no anonymous SSR and blocks
+        # the guest GraphQL route — so fail fast with guidance instead of
+        # storing the "unable to show this content" shell.
+        if _is_x_article(url):
+            if not dry_run and job_id:
+                mark(conn, job_id, status="failed", error=_X_ARTICLE_ERROR)
+                conn.commit()
+            emit("failed", "x article is login-gated")
+            return IngestResult(ok=False, dry_run=dry_run, job_id=job_id, error=_X_ARTICLE_ERROR)
+
+        # ── Fetch ────────────────────────────────────────────────────
+        # curl-cffi's Chrome TLS fingerprint gets past basic bot checks.
         emit("fetching", domain)
+        html = ""
         try:
             resp = cffi_requests.get(url, impersonate="chrome", timeout=20)
             html = resp.text
@@ -226,6 +281,20 @@ def ingest_web_url(
                 mark(conn, job_id, status="failed", error=err)
                 conn.commit()
             emit("failed", err)
+            return IngestResult(ok=False, dry_run=dry_run, job_id=job_id, error=err)
+
+        # X's anonymous shell is >100 chars of "Log in / Sign up / we're
+        # unable to show this content" — it passes the length checks above,
+        # so reject it explicitly on X/Twitter domains.
+        if domain.lower() in _X_SHELL_DOMAINS and _looks_like_x_shell(body_md):
+            err = (
+                "That X page needs a logged-in session to read. "
+                "Send a direct post link (x.com/<user>/status/<id>) instead."
+            )
+            if not dry_run and job_id:
+                mark(conn, job_id, status="failed", error=err)
+                conn.commit()
+            emit("failed", "x anonymous shell detected")
             return IngestResult(ok=False, dry_run=dry_run, job_id=job_id, error=err)
 
         # ── Parse metadata ──────────────────────────────────────────

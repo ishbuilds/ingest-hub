@@ -52,6 +52,38 @@ class MediaItem:
 
 
 @dataclass
+class Article:
+    """A long-form X Article carried by a post.
+
+    FxTwitter exposes the full body for public articles as Draft.js-style
+    blocks; ``body_markdown`` holds the rendered Markdown. The article's
+    own id differs from the carrying post's id.
+    """
+
+    id: str
+    title: str = ""
+    preview_text: Optional[str] = None
+    created_at: Optional[str] = None
+    cover_image_url: Optional[str] = None
+    body_markdown: str = ""
+
+    @property
+    def url(self) -> str:
+        return ("https://x.com/i/article/" + self.id) if self.id else ""
+
+    def to_dict(self) -> Dict:
+        return {
+            "id": self.id,
+            "title": self.title,
+            "preview_text": self.preview_text,
+            "created_at": self.created_at,
+            "cover_image_url": self.cover_image_url,
+            "body_markdown": self.body_markdown,
+            "url": self.url,
+        }
+
+
+@dataclass
 class Tweet:
     """A single post. ``text`` is already Markdown (mentions/URLs linkified)."""
 
@@ -67,6 +99,7 @@ class Tweet:
     views: int = 0
     lang: Optional[str] = None
     quote: Optional["Tweet"] = None
+    article: Optional[Article] = None
 
     def to_dict(self) -> Dict:
         return {
@@ -82,6 +115,7 @@ class Tweet:
             "views": self.views,
             "lang": self.lang,
             "quote": self.quote.to_dict() if self.quote else None,
+            "article": self.article.to_dict() if self.article else None,
         }
 
 

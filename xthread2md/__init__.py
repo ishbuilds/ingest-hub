@@ -9,7 +9,7 @@ from .errors import (
 )
 from .markdown import thread_title, thread_to_markdown
 from .media import download_media
-from .models import Author, MediaItem, Thread, Tweet
+from .models import Article, Author, MediaItem, Thread, Tweet
 from .providers import PROVIDERS
 from .urls import ParsedUrl, parse_status_url
 
@@ -18,6 +18,7 @@ __version__ = "0.1.0"
 __all__ = [
     "__version__",
     "PROVIDERS",
+    "Article",
     "Author",
     "FetchError",
     "InvalidUrlError",

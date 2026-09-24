@@ -33,7 +33,8 @@ def thread_to_markdown(
     platform = _platform_label(thread.source_url)
 
     root = thread.root
-    lines.append("# " + _title_for(root))
+    doc_title = _title_for(root)
+    lines.append("# " + doc_title)
     lines.append("")
     lines.append(_byline(root, thread.source_url, platform))
 
@@ -48,13 +49,19 @@ def thread_to_markdown(
         if tweet.created_at:
             lines.append("*%s*" % _format_dt(tweet.created_at))
             lines.append("")
-        lines.append(tweet.text or "_No text in this post._")
+        if (tweet.text or "").strip():
+            lines.append(tweet.text)
+        elif not tweet.article:
+            lines.append("_No text in this post._")
         for media in tweet.media:
             lines.append("")
             lines.append(_media_block(media, media_url_map))
         if tweet.quote:
             lines.append("")
             lines.append(_quote_block(tweet.quote, media_url_map))
+        if tweet.article:
+            lines.append("")
+            lines.append(_article_block(tweet.article, doc_title))
 
     lines.append("")
     lines.append("---")
@@ -76,6 +83,8 @@ def _title_for(tweet: Tweet) -> str:
         plain = _MD_LINK_RE.sub(r"\1", line).strip()
         if plain:
             return _truncate(plain, 120)
+    if tweet.article and tweet.article.title:
+        return _truncate(tweet.article.title, 120)
     return "Post by @%s" % tweet.author.screen_name
 
 
@@ -111,6 +120,21 @@ def _media_block(media: MediaItem, media_url_map: Dict[str, str]) -> str:
         block += "\n\n*%s%s — [direct link](%s)*" % (label, meta, url)
         return block
     return "[Attachment](%s)" % url
+
+
+def _article_block(article, doc_title: str = "") -> str:
+    """Render an X Article carried by a post: heading (unless it duplicates
+    the document title), the full body, and a link to the original."""
+    parts = []
+    if article.title and article.title != doc_title:
+        parts.append("### " + article.title)
+    if article.body_markdown:
+        parts.append(article.body_markdown)
+    elif article.preview_text:
+        parts.append(article.preview_text)
+    if article.url:
+        parts.append("*[Read the article on X](%s)*" % article.url)
+    return "\n\n".join(parts)
 
 
 def _quote_block(quote: Tweet, media_url_map: Dict[str, str]) -> str:
