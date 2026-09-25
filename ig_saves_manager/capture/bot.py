@@ -184,8 +184,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             flush=True,
         )
         await progress.finish(_format_result(result))
-        # Download images to Storj (videos stay as CDN URLs).
-        schedule_social_media(result.platform, result.code, progress)
+        if result.ok and not result.dry_run:
+            # Download images to Storj (videos stay as CDN URLs).
+            schedule_social_media(result, progress)
         return
 
     url = parse_instagram_url(text)

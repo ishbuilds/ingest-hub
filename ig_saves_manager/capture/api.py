@@ -5,7 +5,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from ig_saves_manager.capture.config import INGEST_TOKEN
-from ig_saves_manager.capture.media_trigger import schedule_media
+from ig_saves_manager.capture.media_trigger import schedule_media, schedule_social_media
 from ig_saves_manager.capture.state import DRY_RUN
 from ig_saves_manager.collections import create_collection, get_by_name, list_collections
 from ig_saves_manager.db import get_conn
@@ -105,6 +105,9 @@ async def http_ingest(request: Request):
             err = result.error or "Unknown error"
             status = 400 if "Could not read" in err or "Invalid URL" in err else 502
             return JSONResponse({"ok": False, "error": err, "dry_run": result.dry_run}, status_code=status)
+        # Schedule social image persistence consistently with Telegram.
+        if not result.dry_run:
+            schedule_social_media(result)
         return JSONResponse({
             "ok": True,
             "job_id": result.job_id,

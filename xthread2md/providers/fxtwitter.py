@@ -1,12 +1,17 @@
 """Thread provider backed by the FixTweet-compatible public JSON API.
 
-No authentication is required. The provider fetches the target post and then
-walks up the ``replying_to`` chain, so multi-part threads (replies to self)
-are returned root-first.
+No authentication is required. The provider fetches the linked post and then
+walks up the ``replying_to`` parent chain, including only ancestors whose
+author matches the linked post's author (case-insensitive). This enforces
+the same-author self-reply contract: a cross-author reply parent stops the
+walk and is not included.
 
-Note: replies *below* a post (the rest of a thread when you link the first
-post) are not available without an authenticated API, so only the ancestors
-of the linked post are included.
+Limitations:
+  - Replies *below* the linked post are not discoverable with this
+    unauthenticated provider. Linking a later reply reconstructs earlier
+    same-author ancestors; linking the root post yields only that post.
+  - The provider depends on public third-party API shapes (FixTweet /
+    vxTwitter / FixUpX) that can change or rate-limit independently.
 """
 from __future__ import annotations
 
@@ -34,6 +39,7 @@ _USER_AGENT = "xthread2md/0.1"
 # plenty and keeps a long thread's worst case reasonable (each post tries
 # up to 3 hosts, so one post costs at most ~24s even if hosts hang).
 _TIMEOUT = 8
+_PLACEHOLDER_AUTHOR_HANDLES = {"unknown"}
 
 _STATUS_ID_RE = re.compile(r"/status(?:es)?/(\d{5,})")
 
@@ -44,23 +50,66 @@ class FxTwitterProvider(ThreadProvider):
     name = "fxtwitter"
 
     def fetch_thread(self, parsed: ParsedUrl, on_progress=None) -> Thread:
+        """Fetch the linked post and its same-author reply-parent ancestors.
+
+        The linked post is always included. Ancestors are followed only when
+        their author matches the linked post's author (case-insensitive).
+        The first cross-author parent stops the walk without being included.
+
+        Forward discovery (replies below the linked post) is not possible
+        with this unauthenticated provider; link a later reply to
+        reconstruct earlier same-author parts.
+        """
         chain: List[Tweet] = []
-        seen = set()
+        seen: set[str] = set()
         screen = parsed.username or "i"
         status_id = parsed.status_id
 
-        for _ in range(MAX_THREAD_DEPTH):
-            if status_id in seen:
+        # ── Fetch the target post to establish the canonical author. ──
+        seen.add(status_id)
+        payload = self._fetch_status(screen, status_id)
+        target_tweet = _tweet_from_payload(payload)
+        chain.append(target_tweet)
+        if on_progress is not None:
+            on_progress(len(chain))
+        target_author = _normalized_author_identity(payload)
+
+        # ── Walk up the reply-parent chain. ──
+        parent_id = payload.get("replying_to_status")
+        if parent_id and target_author:
+            parent_user = payload.get("replying_to") or {}
+            screen = parent_user.get("screen_name") or screen
+            status_id = str(parent_id)
+        else:
+            parent_id = None
+
+        for _ in range(MAX_THREAD_DEPTH - 1):
+            if not parent_id or status_id in seen:
                 break
             seen.add(status_id)
-            payload = self._fetch_status(screen, status_id)
-            chain.append(_tweet_from_payload(payload))
+
+            # Fetch the parent; on failure, stop safely without merging.
+            try:
+                parent_payload = self._fetch_status(screen, status_id)
+            except (FetchError, TweetNotFoundError):
+                break
+
+            parent_tweet = _tweet_from_payload(parent_payload)
+
+            # Enforce same-author membership: stop at the first cross-author
+            # parent. A missing/empty screen_name also stops the walk.
+            parent_author = _normalized_author_identity(parent_payload)
+            if not parent_author or parent_author != target_author:
+                break
+
+            chain.append(parent_tweet)
             if on_progress is not None:
                 on_progress(len(chain))
-            parent_id = payload.get("replying_to_status")
+
+            parent_id = parent_payload.get("replying_to_status")
             if not parent_id:
                 break
-            parent_user = payload.get("replying_to") or {}
+            parent_user = parent_payload.get("replying_to") or {}
             screen = parent_user.get("screen_name") or screen
             status_id = str(parent_id)
 
@@ -106,6 +155,23 @@ def _get_json(url: str) -> Dict[str, Any]:
         if exc.code == 404:
             raise TweetNotFoundError("Post not found (HTTP 404).")
         raise
+
+
+def _normalized_author_identity(payload: Dict[str, Any]) -> Optional[str]:
+    """Return a verified author handle for same-author checks, or None.
+
+    Display fallbacks such as ``"unknown"`` are intentionally ignored here.
+    The ancestor walk should only merge posts when both the linked target and
+    the candidate parent expose a real author handle.
+    """
+    author = payload.get("author") or {}
+    handle = author.get("screen_name")
+    if not isinstance(handle, str):
+        return None
+    normalized = handle.strip().lower()
+    if not normalized or normalized in _PLACEHOLDER_AUTHOR_HANDLES:
+        return None
+    return normalized
 
 
 # -- Parsing ------------------------------------------------------------

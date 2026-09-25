@@ -10,6 +10,10 @@ def _result(*, ok=True, dry_run=False, pk=123):
     return SimpleNamespace(ok=ok, dry_run=dry_run, pk=pk)
 
 
+def _social_result(*, ok=True, dry_run=False, platform="x", code="root123"):
+    return SimpleNamespace(ok=ok, dry_run=dry_run, platform=platform, code=code)
+
+
 class ScheduleMediaTests(unittest.TestCase):
     def _schedule(self, result):
         """Run schedule_media on a live loop and return the pks it processed."""
@@ -56,6 +60,43 @@ class ScheduleMediaTests(unittest.TestCase):
         held_during, held_after = asyncio.run(main())
         self.assertEqual(held_during, 1)
         self.assertEqual(held_after, 0)
+
+
+class ScheduleSocialMediaTests(unittest.TestCase):
+    """Verify schedule_social_media guards on ok/dry_run/platform/code."""
+
+    def _schedule(self, result):
+        """Run schedule_social_media on a live loop; return (platform, root_id) pairs."""
+        processed = []
+
+        async def fake_trigger(platform, thread_root_id, progress=None):
+            processed.append((platform, thread_root_id))
+
+        async def main():
+            with patch.object(media_trigger, "_trigger_social_media_worker", fake_trigger):
+                media_trigger.schedule_social_media(result)
+                await asyncio.sleep(0)
+            return processed
+
+        return asyncio.run(main())
+
+    def test_successful_live_social_is_scheduled(self):
+        self.assertEqual(
+            self._schedule(_social_result(platform="x", code="r1")),
+            [("x", "r1")],
+        )
+
+    def test_failed_social_is_not_scheduled(self):
+        self.assertEqual(self._schedule(_social_result(ok=False)), [])
+
+    def test_dry_run_social_is_not_scheduled(self):
+        self.assertEqual(self._schedule(_social_result(dry_run=True)), [])
+
+    def test_missing_platform_is_not_scheduled(self):
+        self.assertEqual(self._schedule(_social_result(platform=None)), [])
+
+    def test_missing_code_is_not_scheduled(self):
+        self.assertEqual(self._schedule(_social_result(code=None)), [])
 
 
 class EveryIngestPathSchedulesMediaTests(unittest.TestCase):

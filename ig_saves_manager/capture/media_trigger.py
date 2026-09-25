@@ -82,16 +82,17 @@ async def _trigger_social_media_worker(
 
 
 def schedule_social_media(
-    platform: str, thread_root_id: str, progress=None
+    result, progress=None
 ) -> None:
-    """Schedule the social media worker for a successful social ingest.
+    """Schedule the social media worker for a successful, non-dry-run social ingest.
 
     Images are downloaded and uploaded to Storj; videos stay as CDN URLs.
+    Failed and dry-run requests are never scheduled.
     """
-    if not platform or not thread_root_id:
+    if not (result.ok and not result.dry_run and getattr(result, "platform", None) and getattr(result, "code", None)):
         return
     task = asyncio.create_task(
-        _trigger_social_media_worker(platform, thread_root_id, progress)
+        _trigger_social_media_worker(result.platform, result.code, progress)
     )
     _pending_tasks.add(task)
     task.add_done_callback(_pending_tasks.discard)

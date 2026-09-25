@@ -13,7 +13,8 @@ stored in Supabase Postgres for the sibling MyBrainHub application.
 | X posts, threads | vendored `xthread2md` with FxTwitter | `social_posts` (one row per thread part) |
 | Threads posts | vendored `xthread2md` Threads provider | `social_posts` |
 
-All content families can be embedded into the shared `post_chunks` table.
+Both active content families can be embedded into the shared `post_chunks`
+table.
 Instagram saves use `saved_post_collections`; X/Threads posts use
 `social_post_collections` against the same `collections` taxonomy.
 
@@ -28,7 +29,7 @@ capture + ingest dispatch
   | X/Threads -> xthread2md providers
         |
         +------> Supabase Postgres
-        |          posts, clips, resources, collections,
+        |          posts, resources, collections,
         |          ingest_jobs, post_chunks
         |
         +------> embedding provider (optional, non-fatal)
@@ -86,8 +87,8 @@ Notes:
 - Migration `005` enables pgvector and creates `social_posts` and
   `post_chunks`; `006` adds social collection membership.
   Migration `007` created `web_clips` and `web_clip_collections` but the
-  pipeline no longer writes to them; the tables remain in the database for
-  potential future use.
+  pipeline no longer writes to or indexes them. The tables remain for existing
+  MyBrainHub records and possible future use.
 - There is no migration ledger. Inspect the target schema before production
   migration or repair work.
 
@@ -131,6 +132,24 @@ Instagram requests may include `collection_id`, `collection_name`,
 agent selects or creates a topic collection and falls back to Inbox on failure.
 X/Threads capture stores content for later organization in MyBrainHub.
 
+Unsupported URLs receive a clear Telegram response. The HTTP handler does not
+yet have an explicit unsupported-source branch; generic URLs currently fall
+through to Instagram validation and return an error.
+
+### Social-source limitations
+
+- Direct `x.com/i/article/...` pages are unsupported because anonymous access
+  returns a login shell. Submit a normal status-post URL instead.
+- The X provider reconstructs a thread by following `replying_to` ancestors.
+  It includes only same-author ancestors (case-insensitive); a cross-author
+  parent stops the walk. A link to a later reply can recover earlier
+  same-author posts, while a link to the root cannot discover later replies
+  through the current unauthenticated provider.
+- Threads ingestion reads the linked post plus available ancestor and
+  self-thread continuation data exposed in the public page payload.
+- Social fetching depends on public third-party/provider shapes and can break
+  independently of this repository.
+
 ## Retrieval and AI
 
 - The LangGraph agent in `ig_saves_manager/agent/` classifies Instagram saves
@@ -159,9 +178,10 @@ uv run python -m unittest discover -s tests -v
 The smoke programs under `evals/` require a real database and provider access.
 They are operator-run evaluations, not hermetic CI tests.
 
-As of 2026-09-23, the unit suite was not fully reproduced in this workspace:
-`uv` could not fetch a missing dependency because of a local TLS certificate
-chain error, and the system Python lacked project dependencies. No passing
-claim should be inferred from that environment failure.
+On 2026-09-25, `uv run python -m unittest discover -s tests -v` completed with
+57 passing tests. This is hermetic unit/regression evidence covering Instagram
+fallback, social scheduling guards, provider same-author handling, and media/
+indexing helpers only; no live Instagram, X, Threads, Telegram, database,
+storage, or model evaluation was run.
 
 See `TAKEOVER.md` for current risks, ownership boundaries, and open questions.

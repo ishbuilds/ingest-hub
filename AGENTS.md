@@ -6,9 +6,8 @@ capture and ingestion for the shared Second Brain database; the sibling
 
 ## Current responsibilities
 
-- Accept links through Telegram, the HTTP API, or the CLI. Telegram dispatches
-  all supported sources; the current HTTP API dispatches Instagram and
-  X/Threads only; the CLI entry point is Instagram-specific.
+- Accept supported links through Telegram and the HTTP API; the CLI is
+  Instagram-specific.
 - Ingest Instagram posts/reels/carousels, X and Threads posts/threads.
 - Write source records, ingest audit rows, initial collection assignments, and
   shared pgvector chunks to Supabase Postgres.
@@ -64,3 +63,17 @@ uv run python -m unittest discover -s tests -v
 Use `uv run capture.py --dry-run` only when external provider access is
 intended. `evals/agent_smoke.py` and `evals/social_rag_smoke.py` contact a real
 database and model/provider.
+
+## Deliberately unsupported
+
+- Generic webpage/article ingestion was removed. Migration `007` remains for
+  compatibility with existing MyBrainHub web-clip rows and possible future
+  restoration, but this service does not create or index new `web_clips`.
+- Direct `x.com/i/article/...` links are rejected. Submit the carrying
+  `x.com/<user>/status/<id>` post instead; only content returned by the social
+  provider is stored.
+- X thread reconstruction follows the linked post's `replying_to` parent chain
+  and includes only same-author ancestors (case-insensitive match). A
+  cross-author parent stops the walk. Forward discovery (replies below the
+  linked post) is not possible with this unauthenticated provider; link a
+  later reply to reconstruct earlier same-author parts.

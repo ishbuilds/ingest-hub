@@ -13,6 +13,7 @@ Entry points:
 from __future__ import annotations
 
 import re
+import threading
 import time
 from typing import Callable
 
@@ -44,15 +45,22 @@ ProgressHook = Callable[[str, str], None]
 # Polite, unauthenticated fetching: keep ~1.5s between provider hits.
 _MIN_FETCH_GAP = 1.5
 _last_fetch_ts = 0.0
+_pace_lock = threading.Lock()
 
 
 def _pace() -> None:
+    """Ensure at least _MIN_FETCH_GAP seconds between provider requests.
+
+    Thread-safe: the lock prevents concurrent callers from reading a stale
+    timestamp and firing simultaneously.
+    """
     global _last_fetch_ts
-    now = time.monotonic()
-    wait = _MIN_FETCH_GAP - (now - _last_fetch_ts)
-    if wait > 0:
-        time.sleep(wait)
-    _last_fetch_ts = time.monotonic()
+    with _pace_lock:
+        now = time.monotonic()
+        wait = _MIN_FETCH_GAP - (now - _last_fetch_ts)
+        if wait > 0:
+            time.sleep(wait)
+        _last_fetch_ts = time.monotonic()
 
 
 def platform_of(url: str) -> str | None:
@@ -104,7 +112,14 @@ def _make_emitter(url: str, source: str, on_progress: ProgressHook | None):
 
 
 def _upsert_social_post(conn, tweet_dict: dict, *, platform, thread_root_id, position, source_url, markdown_doc) -> bool:
-    """Insert/update one social_posts row. Returns True if newly inserted."""
+    """Insert/update one social_posts row. Returns True if newly inserted.
+
+    The ON CONFLICT clause preserves ``embedded_at`` when the embeddable
+    content (``text`` or ``markdown_doc``) is unchanged, so engagement-only
+    or media-storage-key updates do not force a costly re-embedding pass.
+    When the indexed content does change, ``embedded_at`` is cleared to NULL
+    so ``reindex.py --pending-only`` picks it up.
+    """
     author = tweet_dict.get("author") or {}
     with conn.cursor() as cur:
         cur.execute(
@@ -143,7 +158,12 @@ def _upsert_social_post(conn, tweet_dict: dict, *, platform, thread_root_id, pos
                 source_url         = EXCLUDED.source_url,
                 markdown_doc       = EXCLUDED.markdown_doc,
                 raw_json           = EXCLUDED.raw_json,
-                embedded_at        = NULL
+                embedded_at        = CASE
+                    WHEN social_posts.text IS DISTINCT FROM EXCLUDED.text
+                      OR social_posts.markdown_doc IS DISTINCT FROM EXCLUDED.markdown_doc
+                    THEN NULL
+                    ELSE social_posts.embedded_at
+                END
             RETURNING (xmax = 0) AS inserted
             """,
             (
@@ -236,7 +256,7 @@ def _ingest_social(
                 _pace()
                 thread = fetch_thread(url)
             except FetchError as exc2:
-                err = f"Provider unreachable, queued for retry: {exc2}"
+                err = f"Provider unavailable; failure recorded for operator retry: {exc2}"
                 if not dry_run and job_id:
                     mark(conn, job_id, status="failed", error=err); conn.commit()
                 emit("failed", err)
@@ -319,6 +339,7 @@ def _ingest_social(
             author_username=root_tweet.author.screen_name,
             collection_name=f"{_platform_label(platform)} Posts",
             already_existed=not inserted_any if not dry_run else False,
+            dry_run=dry_run,
             platform=platform,
             post_count=len(rows),
             post_url=root_tweet.url or url,

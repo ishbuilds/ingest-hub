@@ -1,96 +1,115 @@
 # ig-saves-manager takeover brief
 
-Evidence baseline: local `main` at `c5a6334` on 2026-09-23 (pushed to
-`origin/main`). The repository was clean before this documentation pass and
-matches `origin/main`. Production deployment, data counts, and migration state
-were not inspected.
+Evidence baseline: inspected on 2026-09-25 on `main`. Local correction-pass
+changes are present in the working tree, so inspect `git status` before
+editing. Live deployment, production data, provider accounts, and applied
+migrations were not inspected.
 
-## What this service owns
+## Current product boundary
 
-The service captures Instagram and X/Threads content; writes the
-shared Supabase schema; performs initial Instagram collection assignment;
-persists selected media; and builds the shared pgvector retrieval index.
-MyBrainHub is the downstream authenticated API/UI and owns later organization,
-notes, browsing, chat presentation, and deletion of social records.
+The service ingests only:
+
+- Instagram posts, Reels, and carousels;
+- X status-post URLs and recoverable reply-parent ancestors;
+- Threads post, short, and share links, including thread context exposed by the
+  public page payload.
+
+Generic webpage clipping and dedicated X Article extraction were removed in
+`fb36cec`. Direct `x.com/i/article/...` URLs are rejected with guidance to send
+the carrying status post. Historical migration `007` tables remain in the
+database, but web clips are not part of the active MyBrainHub Posts UI/OpenAPI
+surface and the pipeline does not populate or index them.
 
 ## End-to-end flows
 
 ### Instagram
 
-1. Parse and normalize a post/reel/carousel URL.
+1. Parse and normalize the URL.
 2. Create or reset an `ingest_jobs` audit row.
-3. Fetch public metadata first; lazily use `INSTAGRAM_SESSION_ID` only on public
-   failure.
-4. Upsert `saved_posts` and `saved_post_resources` by stable Instagram IDs.
-5. Assign an explicit collection, or run the LangGraph classifier and fall back
-   to Inbox.
-6. Commit the ingest job.
+3. Fetch public metadata first, using `INSTAGRAM_SESSION_ID` only as fallback.
+4. Upsert `saved_posts` and ordered `saved_post_resources`.
+5. Use an explicit collection or the LangGraph classifier with Inbox fallback.
+6. Mark the job done.
 7. Attempt non-fatal embedding and schedule best-effort media persistence.
 
 ### X and Threads
 
-1. Dispatch by URL host and fetch through the vendored `xthread2md` provider.
-2. Normalize a full thread and render one shared Markdown document.
-3. Upsert every part into `social_posts` using `(platform, post_id)`.
-4. Attempt per-part embedding; leave null `embedded_at` values for backfill.
-5. Record the root post on `ingest_jobs` and optionally persist images.
+1. Parse the submitted post URL and create an ingest job.
+2. Fetch through vendored `xthread2md` using FxTwitter-compatible APIs for X or
+   public Relay/JSON-LD payloads for Threads.
+3. Normalize the returned post sequence and render one Markdown document.
+4. Upsert one `social_posts` row per returned part using
+   `(platform, post_id)`; all parts share `thread_root_id`.
+5. Attempt per-row embedding and record the root on the job.
+6. Both Telegram and HTTP social capture schedule best-effort social image
+   persistence for successful non-dry-run ingests.
 
-## Key invariants and risks
+For X, "thread" means the linked post plus its same-author reply-parent
+ancestors. The provider enforces same-author membership (case-insensitive) and
+stops at the first cross-author parent. A root URL does not reveal future
+replies; link a later reply to reconstruct earlier same-author parts.
 
-- The schema is shared with MyBrainHub and has no migration ledger. Confirm
-  table/column/index state before running SQL in any long-lived environment.
-- `post_chunks.embedding` is `vector(1536)` in migration `005`. Model/provider
-  changes must preserve dimension or include a reviewed schema migration and a
-  full reindex.
-- Inline embedding and media work are non-fatal. This preserves capture but can
-  leave incomplete storage/index state until a worker/backfill runs.
-- The agent dry-run flag is module-global while capture uses worker threads.
-  Do not mix live and dry-run requests concurrently.
-- Social fetching uses a module-global pacing timestamp without a lock. Treat
-  the 1.5-second gap as best-effort under concurrent requests.
-- `object_exists()` treats every storage exception as “missing,” so permission
-  or network failures can trigger an upload attempt.
-- Health is liveness-only and public. It does not verify Postgres, Telegram,
-  Instagram, storage, or model providers.
+## Verified evidence
 
-## Verification state
+```powershell
+uv run python -m unittest discover -s tests -v
+```
 
-Present tests cover Instagram public/fallback behavior, media triggering and
-downloads, progress reporting, and multi-part social ingest. There are no
-hermetic database integration tests for the complete Instagram/social +
-embedding transaction paths.
+Result on 2026-09-25: 57 tests passed. Coverage includes Instagram public/
+authenticated fallback, media triggering/download behavior, progress handling,
+mocked multi-part social upserts, same-author X self-reply chain enforcement,
+concurrent pacing logic, social media scheduling guards, HTTP/Telegram social
+capture behavior, and embedded_at preservation SQL. It does not prove live
+provider behavior, database migrations, object storage, embeddings, Telegram,
+or deployment.
 
-On 2026-09-23:
+## Highest-priority improvements
 
-- `uv run python -m unittest discover -s tests -v` could not start because `uv`
-  needed to download `tld==0.13.2` and the local certificate chain was rejected.
-- System Python ran four Instagram-access tests but lacked Telegram/MinIO
-  dependencies and could not load the full suite.
-- No live database, source-provider, storage, or model smoke test was run.
+1. ~~**Fix the social completeness contract.**~~ Done: same-author enforcement
+   with provider fixture tests. Forward discovery remains a limitation.
+2. ~~**Make retry language honest.**~~ Done: "provider unavailable; failure
+   recorded for operator retry."
+3. ~~**Align capture paths.**~~ Done: HTTP social ingestion now schedules
+   social media persistence consistently with Telegram.
+4. ~~**Make shared state concurrency-safe.**~~ Done: `_pace()` uses a
+   `threading.Lock`. Agent dry-run state remains module-global; see below.
+5. ~~**Stop unnecessary re-embedding.**~~ Done: `embedded_at` preserved via
+   `CASE ... IS DISTINCT FROM` when text/markdown_doc is unchanged.
+6. **Add database integration tests.** Unit mocks do not verify job transitions,
+   upsert/rollback behavior, pgvector writes, or real schema compatibility.
+7. **Adopt migration history.** Numbered SQL files alone do not prove which
+   schema a deployed database has applied.
+8. ~~**Repair test isolation.**~~ Done: `test_five_part_thread` patch leak
+   fixed; the replacement patch is registered in `self._patches` for cleanup.
 
-## Safe next checks
+## Other known risks
 
-1. Repair the local trusted-certificate/dependency environment without changing
-   the lockfile, then run the full unit suite.
-2. Add database-backed integration coverage for web clips, social collection
-   membership, job finalization, and embedding rollback/retry behavior.
-3. Confirm the real applied migrations and vector dimension in the target
-   database.
-4. Confirm which S3-compatible provider is authoritative and whether both
-   Instagram and social image workers target the same bucket consumed by
-   MyBrainHub.
-5. Confirm deployment, scheduling/backfill, monitoring, and backup ownership;
-   none is proven by this repository alone.
+- Inline embedding and in-process media tasks are non-fatal and non-durable.
+- `object_exists()` treats every storage error as absence.
+- `post_chunks.embedding` is committed as `vector(1536)`; every writer and
+  reader must use the same model and dimension.
+- Health is process liveness only.
+- Public social providers and page payloads have no compatibility guarantee.
+- The design is single-owner and has no tenant isolation.
+
+## Safe next slice
+
+Add disposable database-backed integration checks for ingest job transitions,
+social upserts, and chunk writes. That is the smallest release-prep slice that
+adds real confidence without reopening generic article ingestion.
 
 ## Operator questions
 
-- Is `c5a6334` deployed anywhere, and what commit is production actually using?
-- Is Storj now the production object store despite the pipeline retaining
-  `MINIO_*` variable names?
-- Which migrations have been applied in production, especially `005`-`007`?
-- Is capture expected to remain single-user/single-bot, or is multi-user
-  isolation planned?
-- Who runs failed-ingest replay, media backfills, and embedding backfills, and
-  on what schedule?
-- Are social posts meant to receive automatic collection assignment during
-  ingestion, or only later through MyBrainHub?
+- Which commit is deployed, if any?
+- Which migrations are applied in the target Supabase database?
+- Is Storj authoritative despite the retained `MINIO_*` variable names?
+- Is partial X ancestor capture acceptable, or is complete root-to-last-part
+  reconstruction required?
+- Who owns failed-ingest replay, media/embedding backfills, monitoring, and
+  backups?
+
+## Catch-up gate
+
+`READY WITH CONDITIONS` for continued release work. The supported scope is
+clear and 57 hermetic unit tests pass, but database integration evidence,
+clean-environment verification, and production state remain unresolved.

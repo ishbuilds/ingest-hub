@@ -4,6 +4,7 @@ Ensures every Tweet in thread.tweets is persisted as its own row with
 the correct position_in_thread and thread_root_id linkage.  Guards
 against a regression where only the root post was stored.
 """
+import threading
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch, MagicMock
@@ -202,14 +203,67 @@ class MultiPartThreadsIngestTests(unittest.TestCase):
         self.assertEqual(first_count, 3)
         self.assertEqual(second_count, 3, "Re-ingest should produce same number of upserts")
         self.assertTrue(r2.already_existed, "Re-ingest should report already_existed=True")
+        self.assertFalse(r2.dry_run)
+
+    def test_success_result_preserves_dry_run_true(self):
+        """A successful dry-run must report dry_run=True on the result."""
+        from ig_saves_manager.ingest.social import ingest_social_url
+
+        result = ingest_social_url(
+            "https://www.threads.com/@tester/post/code0",
+            source="test",
+            dry_run=True,
+        )
+
+        self.assertTrue(result.ok)
+        self.assertTrue(result.dry_run)
+        self.assertIsNone(result.job_id)
+
+    def test_success_result_preserves_dry_run_false(self):
+        """A live successful ingest must report dry_run=False on the result."""
+        from ig_saves_manager.ingest.social import ingest_social_url
+
+        result = ingest_social_url(
+            "https://www.threads.com/@tester/post/code0",
+            source="test",
+            dry_run=False,
+        )
+
+        self.assertTrue(result.ok)
+        self.assertFalse(result.dry_run)
+        self.assertEqual(result.job_id, "fake-job-id")
+
+    def test_upsert_preserves_embedded_at_on_unchanged_content(self):
+        """The upsert SQL must use CASE/IS DISTINCT FROM to preserve embedded_at
+        when text or markdown_doc is unchanged, rather than unconditionally
+        clearing it."""
+        from ig_saves_manager.ingest.social import ingest_social_url
+
+        ingest_social_url("https://www.threads.com/@tester/post/code0", source="test")
+
+        upsert_calls = [
+            c for c in self.fake_conn.cursors
+            if c.calls and "INSERT INTO social_posts" in c.calls[0][0]
+        ]
+        self.assertGreaterEqual(len(upsert_calls), 1)
+        sql = upsert_calls[0].calls[0][0]
+        self.assertIn("IS DISTINCT FROM", sql,
+                       "Upsert must compare content with IS DISTINCT FROM")
+        self.assertIn("embedded_at", sql,
+                       "Upsert must reference embedded_at in the CASE expression")
+        self.assertNotIn("embedded_at        = NULL", sql,
+                         "Upsert must not unconditionally clear embedded_at")
 
     def test_five_part_thread(self):
         """A 5-part thread should produce exactly 5 upserts."""
         from ig_saves_manager.ingest.social import ingest_social_url
 
-        # Override the mock to return 5 tweets
+        # Override the mock to return 5 tweets.
+        # Replace the patch in self._patches so tearDown cleans up the new one.
         self._patches[0].stop()
-        patch("ig_saves_manager.ingest.social.fetch_thread", return_value=_make_thread(5)).start()
+        p = patch("ig_saves_manager.ingest.social.fetch_thread", return_value=_make_thread(5))
+        p.start()
+        self._patches[0] = p
 
         result = ingest_social_url("https://www.threads.com/@tester/post/code0", source="test")
         self.assertTrue(result.ok)
@@ -223,6 +277,43 @@ class MultiPartThreadsIngestTests(unittest.TestCase):
 
         positions = [c.calls[0][1][4] for c in upsert_calls]
         self.assertEqual(positions, [0, 1, 2, 3, 4])
+
+
+class PacingTests(unittest.TestCase):
+    """Verify _pace() enforces the minimum gap and is thread-safe."""
+
+    def test_pace_sleeps_when_too_soon(self):
+        """_pace should call time.sleep when called within the gap window."""
+        from ig_saves_manager.ingest import social
+
+        # Set the last fetch timestamp close to the mocked "now" so the gap
+        # is smaller than _MIN_FETCH_GAP.
+        social._last_fetch_ts = 100.0
+        timestamps = iter([100.1, 100.1])
+        sleeps = []
+        with patch.object(social.time, "monotonic", side_effect=lambda: next(timestamps)):
+            with patch.object(social.time, "sleep", side_effect=lambda s: sleeps.append(s)):
+                social._pace()
+        # gap = 1.5 - (100.1 - 100.0) = 1.4 → should sleep 1.4
+        self.assertEqual(len(sleeps), 1)
+        self.assertAlmostEqual(sleeps[0], 1.4, places=1)
+
+    def test_pace_no_sleep_when_gap_exceeded(self):
+        """_pace should not sleep when enough time has elapsed."""
+        from ig_saves_manager.ingest import social
+
+        social._last_fetch_ts = 100.0
+        timestamps = iter([102.0, 102.0])
+        sleeps = []
+        with patch.object(social.time, "monotonic", side_effect=lambda: next(timestamps)):
+            with patch.object(social.time, "sleep", side_effect=lambda s: sleeps.append(s)):
+                social._pace()
+        self.assertEqual(sleeps, [])
+
+    def test_pace_lock_exists(self):
+        """The pacing lock must be a threading.Lock to serialize concurrent calls."""
+        from ig_saves_manager.ingest import social
+        self.assertIsInstance(social._pace_lock, type(threading.Lock()))
 
 
 if __name__ == "__main__":
