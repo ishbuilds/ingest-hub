@@ -1,198 +1,120 @@
 # ingest-hub
 
-Capture and ingestion service for a personal Second Brain archive. Telegram
-accepts every supported source, the authenticated HTTP API accepts Instagram
-and X/Threads links, and the CLI ingests Instagram links. Normalized content is
-stored in Supabase Postgres for the sibling MyBrainHub application.
+ingest-hub captures links you send it and stores them in your Second Brain database. You send an Instagram, X, or Threads link over Telegram, the HTTP API, or the CLI. The service fetches the content, files it into a collection, archives its media to S3-compatible storage, and embeds it for semantic search. The sibling my-brain-hub app reads the same database and provides search, chat, and organization.
 
-## Supported sources
+## Sources
 
-| Source | Fetch path | Stored as |
-| --- | --- | --- |
-| Instagram posts, reels, carousels | `instagrapi`, public GraphQL first and authenticated fallback | `saved_posts`, `saved_post_resources` |
-| X posts, threads | vendored `xthread2md` with FxTwitter | `social_posts` (one row per thread part) |
-| Threads posts | vendored `xthread2md` Threads provider | `social_posts` |
+- Instagram posts, reels, and carousels. Public lookup first, your login session only as fallback.
+- X posts and threads. Fetched through the vendored xthread2md provider.
+- Threads posts. Same provider, Threads path.
 
-Both active content families can be embedded into the shared `post_chunks`
-table.
-Instagram saves use `saved_post_collections`; X/Threads posts use
-`social_post_collections` against the same `collections` taxonomy.
+## How a link becomes a record
 
-## Runtime shape
+1. You send a URL to the Telegram bot, the HTTP API, or the CLI.
+2. The service parses and normalizes the URL.
+3. It fetches the post through the source provider.
+4. It upserts the post and its resources into Postgres. Repeats are safe; the same post never creates a duplicate row.
+5. It files the post into a collection. You can name one, or the LangGraph agent picks one. If the agent fails, the post lands in Inbox.
+6. It embeds the text into the shared post_chunks table when embeddings are configured. Embedding failures never fail the ingest.
+7. Media workers archive thumbnails and images to S3-compatible storage. Reel videos go through a durable queue.
 
-```text
-Telegram / HTTP / CLI
-        |
-        v
-capture + ingest dispatch
-  | Instagram -> instagrapi
-  | X/Threads -> xthread2md providers
-        |
-        +------> Supabase Postgres
-        |          posts, resources, collections,
-        |          ingest_jobs, post_chunks
-        |
-        +------> embedding provider (optional, non-fatal)
-        |
-        +------> S3-compatible object storage (best-effort media workers)
+## Entry points
+
+- `capture.py`: Telegram polling plus the HTTP API in one process.
+- `ingest.py`: CLI for Instagram links.
+- `media_worker.py`: thumbnail backfill for Instagram posts.
+- `ingest_hub.media.reel_worker`: drains the reel_jobs queue and archives reel videos. Also runs as the `reel-worker` compose service.
+- `backfill_reels.py`: enqueue video archival for older reels.
+- `backfill_social_media.py`: enqueue image archival for older X/Threads rows.
+- `reindex.py`: embed pending rows or rebuild the full vector index.
+- `evals/`: smoke checks that need live services. Not unit tests.
+
+## Setup
+
+You need Python 3.13, `uv`, and a Postgres database. S3-compatible storage and model providers are optional.
+
+1. Copy the example env file and fill in your values:
+
+```sh
+cp .env.example .env
 ```
 
-`capture.py` runs Telegram polling and Starlette in one async process. Instagram
-and social media tasks can launch background media persistence after ingest.
-Those tasks are not durable; `media_worker.py` and the social-media worker are
-the recovery/backfill paths.
+2. Create the schema, then apply migrations in order:
 
-## Install and configure
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f schema.sql
+for f in migrations/*.sql; do psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"; done
+```
 
-Requirements: Python 3.13, `uv`, PostgreSQL access, and optional S3-compatible
-storage and model providers.
+There is no migration ledger. Inspect the target database before you apply anything to production.
 
-```powershell
+3. Install and test:
+
+```sh
 uv sync --frozen
-Copy-Item .env.example .env
-```
-
-Important environment groups are documented in `.env.example`:
-
-- `DATABASE_URL` for the shared Supabase/Postgres database.
-- `INSTAGRAM_SESSION_ID` for lazy fallback when public lookup cannot read a
-  post.
-- Telegram and HTTP capture credentials (`TELEGRAM_*`, `INGEST_TOKEN`).
-- Chat/classification provider settings (`LLM_PROVIDER`, OpenAI/Azure/Ollama
-  variables).
-- Embedding settings (`EMBEDDING_*`). The configured dimension must match the
-  `post_chunks.embedding` vector dimension.
-- S3-compatible storage settings (`MINIO_*`) and media throttling.
-
-Never commit `.env` or print its values in logs or documentation.
-
-## Database bootstrap
-
-For a new development database, apply the base schema and migrations in order:
-
-```powershell
-psql $env:DATABASE_URL -v ON_ERROR_STOP=1 -f schema.sql
-Get-ChildItem migrations/*.sql | Sort-Object Name | ForEach-Object {
-  psql $env:DATABASE_URL -v ON_ERROR_STOP=1 -f $_.FullName
-}
-```
-
-Notes:
-
-- `schema.sql` contains the original Instagram/collection tables but does not
-  replace the numbered migration sequence.
-- Migration `002_storage_keys.sql` uses the session setting
-  `app.minio_bucket` for legacy-key backfill. Set it deliberately before that
-  migration if legacy rows exist.
-- Migration `005` enables pgvector and creates `social_posts` and
-  `post_chunks`; `006` adds social collection membership.
-  Migration `007` created `web_clips` and `web_clip_collections` but the
-  pipeline no longer writes to or indexes them. The tables remain for existing
-  MyBrainHub records and possible future use.
-- There is no migration ledger. Inspect the target schema before production
-  migration or repair work.
-
-## Run
-
-```powershell
-# Telegram bot + HTTP API
-uv run capture.py
-
-# Safe request simulation (still contacts configured source/model services)
-uv run capture.py --dry-run
-
-# Direct Instagram ingest
-uv run ingest.py --url "https://www.instagram.com/reel/.../" --collection "Fitness"
-
-# Process Instagram media
-uv run media_worker.py --failed-only
-
-# Reel video worker (drains the reel_jobs queue; also runs as a
-# docker-compose service named reel-worker)
-uv run -m ingest_hub.media.reel_worker
-
-# Enqueue reel archival for older reels missing videos
-uv run backfill_reels.py --dry-run
-uv run backfill_reels.py --limit 50
-
-# Backfill pending embeddings or rebuild the complete vector index
-uv run reindex.py
-uv run reindex.py --pending-only
-```
-
-The Docker image runs the capture service. `docker-compose.yml` does not
-provision Supabase/Postgres, object storage, Telegram, or a model service.
-
-## Capture API
-
-`GET /v1/healthz` is a public liveness check. Other routes require
-`Authorization: Bearer <INGEST_TOKEN>`.
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| GET | `/v1/healthz` | Process liveness only; it does not probe dependencies. |
-| GET | `/v1/collections` | List collections. |
-| POST | `/v1/collections` | Create a collection. |
-| POST | `/v1/ingest` | Dispatch an Instagram or X/Threads URL. |
-
-Instagram requests may include `collection_id`, `collection_name`,
-`create_collection`, and `dry_run`. With no explicit collection, the LangGraph
-agent selects or creates a topic collection and falls back to Inbox on failure.
-X/Threads capture stores content for later organization in MyBrainHub.
-
-Unsupported URLs receive a clear Telegram response. The HTTP handler does not
-yet have an explicit unsupported-source branch; generic URLs currently fall
-through to Instagram validation and return an error.
-
-### Social-source limitations
-
-- Direct `x.com/i/article/...` pages are unsupported because anonymous access
-  returns a login shell. Submit a normal status-post URL instead.
-- The X provider reconstructs a thread by following `replying_to` ancestors.
-  It includes only same-author ancestors (case-insensitive); a cross-author
-  parent stops the walk. A link to a later reply can recover earlier
-  same-author posts, while a link to the root cannot discover later replies
-  through the current unauthenticated provider.
-- Threads ingestion reads the linked post plus available ancestor and
-  self-thread continuation data exposed in the public page payload.
-- Social fetching depends on public third-party/provider shapes and can break
-  independently of this repository.
-
-## Retrieval and AI
-
-- The LangGraph agent in `ingest_hub/agent/` classifies Instagram saves
-  against existing collections.
-- `ingest_hub/rag/` chunks content and writes provider-generated vectors
-  to pgvector.
-- New ingests attempt inline indexing only when embeddings are configured.
-  Failures leave `embedded_at` null and do not fail ingestion.
-- `reindex.py` handles pending rows and full-model rebuilds.
-- MyBrainHub queries the same `post_chunks` table for semantic chat and falls
-  back to Instagram keyword search when vector retrieval returns no hits.
-
-## Media ownership
-
-The Instagram worker downloads thumbnails, writes stable storage keys, and
-stores video placeholder JSON rather than full videos. The social worker uploads
-images while leaving video URLs external. Reel videos are the exception: new
-reel ingests enqueue a `reel_jobs` row and the `reel-worker` service downloads
-the MP4 to `posts/{pk}/video.mp4` (replacing the placeholder), refreshing
-expired CDN URLs via the authenticated session. Storage uses a MinIO-compatible API;
-the current consumer may use Storj or another S3-compatible provider.
-
-## Verification
-
-```powershell
 uv run python -m unittest discover -s tests -v
 ```
 
-The smoke programs under `evals/` require a real database and provider access.
-They are operator-run evaluations, not hermetic CI tests.
+## Configuration
 
-On 2026-09-25, `uv run python -m unittest discover -s tests -v` completed with
-57 passing tests. This is hermetic unit/regression evidence covering Instagram
-fallback, social scheduling guards, provider same-author handling, and media/
-indexing helpers only; no live Instagram, X, Threads, Telegram, database,
-storage, or model evaluation was run.
+All settings come from the environment. The groups that matter:
 
-See `TAKEOVER.md` for current risks, ownership boundaries, and open questions.
+- Database: `DATABASE_URL`, `DB_SSLMODE`.
+- Capture: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_ID`, `INGEST_TOKEN`, `CAPTURE_HOST`, `CAPTURE_PORT`.
+- Instagram fallback login: `INSTAGRAM_SESSION_ID`. Public lookup runs first; the session is used only when public lookup fails.
+- Classification: `LLM_PROVIDER` (`ollama`, `azure`, or `openai`) plus the matching provider variables.
+- Embeddings: `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `EMBEDDING_API_KEY`, `EMBEDDING_DIMENSIONS`. Your model must emit 1536-dimension vectors to match the `post_chunks.embedding` column. If you switch models, run `reindex.py` for a full rebuild.
+- Storage: `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET`, `MINIO_SECURE`. The names say MinIO; any S3-compatible endpoint works.
+- Reel worker: `REEL_WORKER_THREADS` (default 4), `REEL_MAX_VIDEO_BYTES` (default 300 MB), `REEL_MAX_ATTEMPTS` (default 5), `REEL_WORKER_POLL_SECONDS` (default 30).
+
+Never commit `.env`. Never print secrets in logs.
+
+## Run
+
+- `uv run capture.py`: start the Telegram bot and HTTP API.
+- `uv run capture.py --dry-run`: simulate an ingest. It still contacts source and model services.
+- `uv run ingest.py --url "https://www.instagram.com/reel/.../" --collection "Fitness"`: ingest one Instagram link.
+- `uv run media_worker.py --failed-only`: retry Instagram thumbnails that failed.
+- `uv run -m ingest_hub.media.reel_worker`: drain the reel video queue.
+- `uv run backfill_reels.py --dry-run`: list older reels missing archived video.
+- `uv run backfill_social_media.py --dry-run`: list older social rows missing archived images.
+- `uv run reindex.py --pending-only`: embed rows that missed embedding.
+
+## HTTP API
+
+`GET /v1/healthz` is public. Every other route needs `Authorization: Bearer <INGEST_TOKEN>`.
+
+- `GET /v1/healthz`: process liveness. It does not probe dependencies.
+- `GET /v1/collections`: list collections.
+- `POST /v1/collections`: create a collection.
+- `POST /v1/ingest`: ingest an Instagram or X/Threads URL.
+
+## Media archival
+
+- Instagram thumbnails: the media worker downloads them and records storage keys on the post.
+- X/Threads images: the social worker uploads them to storage and records keys per image.
+- Reel videos: each new reel enqueues a `reel_jobs` row. The reel worker claims rows with `SELECT ... FOR UPDATE SKIP LOCKED`, downloads the MP4 (refreshing expired CDN URLs through your Instagram session when needed), uploads it to `posts/{pk}/video.mp4`, and marks the job done. Videos larger than 300 MB are skipped. Failed jobs retry up to 5 times.
+- Videos on X/Threads posts are not downloaded. The database keeps the source CDN URL.
+
+## Search and classification
+
+- The LangGraph agent in `ingest_hub/agent/` files Instagram saves into collections. It runs only when you do not name a collection.
+- `ingest_hub/rag/` chunks post text and writes vectors to the `post_chunks` table with pgvector.
+- my-brain-hub reads `post_chunks` for semantic chat over your archive.
+
+## Limits
+
+- Direct `x.com/i/article/...` links are rejected. Send the carrying status post URL instead.
+- An X "thread" here means the linked post plus its same-author ancestors. A reply from another author stops the walk. You cannot discover later replies from a root URL with this provider.
+- Social fetching depends on public provider responses. Providers change their formats; fetching can break without warning.
+- Migration `007` created `web_clips` tables, but the pipeline no longer writes web clips. The tables stay for existing rows.
+
+## Tests
+
+Run the hermetic suite:
+
+```sh
+uv run python -m unittest discover -s tests -v
+```
+
+On 2026-09-30 this gave 91 passed and 1 skipped. The suite covers Instagram fallback, social ingest, media workers, the reel queue, RAG helpers, and capture paths. It does not touch live Instagram, X, Telegram, databases, storage, or models. The scripts in `evals/` need real services and real credentials.
