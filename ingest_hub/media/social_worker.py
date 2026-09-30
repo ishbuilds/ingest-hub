@@ -178,3 +178,25 @@ def _find_existing(minio_client, bucket: str, base_key: str) -> str | None:
         if object_exists(minio_client, bucket, candidate):
             return candidate
     return None
+
+
+def find_threads_needing_media_backfill(conn) -> list[tuple[str, str]]:
+    """Return (platform, thread_root_id) threads with photos lacking storage_key.
+
+    Used to backfill posts ingested before the social media worker ran (or
+    where it failed). ``process_social_media`` itself is idempotent, so this
+    only selects threads that actually have work to do.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT DISTINCT sp.platform, sp.thread_root_id
+              FROM social_posts sp,
+                   LATERAL jsonb_array_elements(COALESCE(sp.media, '[]'::jsonb)) AS item
+             WHERE (item ->> 'kind') = 'photo'
+               AND COALESCE(item ->> 'storage_key', '') = ''
+               AND COALESCE(item ->> 'url', '') <> ''
+             ORDER BY sp.platform, sp.thread_root_id
+            """
+        )
+        return [(row[0], row[1]) for row in cur.fetchall()]
