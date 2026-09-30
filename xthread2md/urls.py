@@ -12,6 +12,8 @@ from .errors import InvalidUrlError
 _STATUS_RE = re.compile(r"^/([^/]+)/status(?:es)?/(\d+)", re.IGNORECASE)
 # /i/status/<id>  (no username in the URL)
 _I_STATUS_RE = re.compile(r"^/i/status/(\d+)", re.IGNORECASE)
+# /i/article/<id> — not resolvable to a post without a login; see below.
+_I_ARTICLE_RE = re.compile(r"^/i/article/(\d+)", re.IGNORECASE)
 
 _VALID_HOSTS = frozenset(
     {
@@ -66,6 +68,15 @@ def parse_status_url(url: str) -> ParsedUrl:
         )
 
     path = parts.path or ""
+    if _I_ARTICLE_RE.match(path):
+        # An X Article id is not a post id, and no public endpoint maps one
+        # to its enclosing post — point at the URL form that does work.
+        raise InvalidUrlError(
+            "That is an X Article link (x.com/i/article/<id>), which cannot "
+            "be resolved to its post without a login. Paste the "
+            "x.com/<user>/status/<id> link of the post containing the "
+            "article instead."
+        )
     match = _I_STATUS_RE.match(path)
     if match:
         username = None

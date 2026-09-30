@@ -23,6 +23,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote as urlquote
 from urllib.request import Request, urlopen
 
+from .. import articles as _articles
 from ..errors import FetchError, TweetNotFoundError
 from ..models import Author, MediaItem, Thread, Tweet
 from ..urls import ParsedUrl
@@ -68,6 +69,16 @@ class FxTwitterProvider(ThreadProvider):
         # ── Fetch the target post to establish the canonical author. ──
         seen.add(status_id)
         payload = self._fetch_status(screen, status_id)
+        if _articles.has_article(payload):
+            # The linked post carries an X Article: the article body is
+            # the whole document, so it becomes a single-tweet thread
+            # instead of walking the reply chain.
+            if on_progress is not None:
+                on_progress(1)
+            return Thread(
+                tweets=[_article_tweet_from_payload(payload, parsed)],
+                source_url=parsed.canonical_url,
+            )
         target_tweet = _tweet_from_payload(payload)
         chain.append(target_tweet)
         if on_progress is not None:
@@ -189,14 +200,7 @@ def _tweet_from_payload(payload: Dict[str, Any], _depth: int = 0) -> Tweet:
             payload.get("text") or "", payload.get("url") or ""
         )
 
-    author_data = payload.get("author") or {}
-    verification = author_data.get("verification") or {}
-    author = Author(
-        name=author_data.get("name") or author_data.get("screen_name") or "unknown",
-        screen_name=author_data.get("screen_name") or "unknown",
-        avatar_url=author_data.get("avatar_url"),
-        verified=bool(verification.get("verified")),
-    )
+    author = _author_from_payload(payload)
     media = _media_from_payload(payload)
     return Tweet(
         id=str(payload.get("id", "")),
@@ -211,6 +215,42 @@ def _tweet_from_payload(payload: Dict[str, Any], _depth: int = 0) -> Tweet:
         views=_safe_int(payload.get("views")),
         lang=payload.get("lang"),
         quote=_tweet_from_payload(quote_payload, _depth + 1) if quote_payload else None,
+    )
+
+
+def _article_tweet_from_payload(payload: Dict[str, Any], parsed: ParsedUrl) -> Tweet:
+    """Build the single Tweet for a post carrying an X Article.
+
+    The article body (title, cover, Draft.js blocks) becomes the tweet's
+    Markdown text with images embedded inline at their block positions;
+    the images are also listed as media so API consumers and
+    ``download_media`` still see them as structured items.
+    """
+    article = payload.get("article") or {}
+    return Tweet(
+        id=str(payload.get("id", "")),
+        url=payload.get("url") or parsed.canonical_url,
+        author=_author_from_payload(payload),
+        created_at=_articles.article_created_at(article)
+        or _parse_created_at(payload.get("created_at")),
+        text=_articles.render_article_markdown(article),
+        media=_articles.article_media_items(article),
+        likes=_safe_int(payload.get("likes")),
+        reposts=_safe_int(payload.get("retweets")),
+        replies=_safe_int(payload.get("replies")),
+        views=_safe_int(payload.get("views")),
+        lang=payload.get("lang"),
+    )
+
+
+def _author_from_payload(payload: Dict[str, Any]) -> Author:
+    author_data = payload.get("author") or {}
+    verification = author_data.get("verification") or {}
+    return Author(
+        name=author_data.get("name") or author_data.get("screen_name") or "unknown",
+        screen_name=author_data.get("screen_name") or "unknown",
+        avatar_url=author_data.get("avatar_url"),
+        verified=bool(verification.get("verified")),
     )
 
 

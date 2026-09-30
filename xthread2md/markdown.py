@@ -53,9 +53,10 @@ def thread_to_markdown(
             lines.append(tweet.text)
         else:
             lines.append("_No text in this post._")
-        for media in tweet.media:
-            lines.append("")
-            lines.append(_media_block(media, media_url_map))
+        if not _media_already_inline(tweet):
+            for media in tweet.media:
+                lines.append("")
+                lines.append(_media_block(media, media_url_map))
         if tweet.quote:
             lines.append("")
             lines.append(_quote_block(tweet.quote, media_url_map))
@@ -101,6 +102,18 @@ def _byline(tweet: Tweet, source_url: str, platform: str = "X") -> str:
     if stats:
         tail += " · " + " · ".join(stats)
     return head + "\n" + tail
+
+
+def _media_already_inline(tweet: Tweet) -> bool:
+    """True when every media URL already appears in the tweet's Markdown text.
+
+    X Articles embed their images inline at the atomic-block position, so
+    appending the gallery again would duplicate them. Regular posts never
+    have media URLs in their text (placeholders are stripped), so their
+    gallery still renders.
+    """
+    text = tweet.text or ""
+    return bool(tweet.media) and all(m.url and m.url in text for m in tweet.media)
 
 
 def _media_block(media: MediaItem, media_url_map: Dict[str, str]) -> str:

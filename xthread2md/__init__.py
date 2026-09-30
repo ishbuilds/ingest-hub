@@ -37,6 +37,7 @@ __all__ = [
     "fetch_thread",
     "markdown_to_pdf",
     "parse_status_url",
+    "render_article_markdown",
     "thread_title",
     "thread_to_blocks",
     "thread_to_markdown",
@@ -97,6 +98,10 @@ def markdown_to_pdf(markdown_text: str, output_path: str, title: str = None) -> 
 def fetch_thread(url: str, provider: str = "fxtwitter", on_progress=None) -> Thread:
     """Fetch a post (and its thread ancestors) from a URL.
 
+    If the linked post carries an X Article, the article body is returned
+    instead, as a single-post thread whose Markdown text is the full
+    article (title, cover, headings, lists, inline images).
+
     Args:
         url: an x.com / twitter.com post URL, or a threads.com /
             threads.net post or share URL (auto-detected; Threads links
@@ -106,7 +111,10 @@ def fetch_thread(url: str, provider: str = "fxtwitter", on_progress=None) -> Thr
             so far, called after each post arrives.
 
     Raises:
-        InvalidUrlError: the URL is not a recognizable post URL.
+        InvalidUrlError: the URL is not a recognizable post URL (this
+            includes ``x.com/i/article/<id>`` links, which cannot be
+            resolved to their post without a login — use the
+            ``x.com/<user>/status/<id>`` link instead).
         TweetNotFoundError: the post is deleted, private, or the id is wrong.
         FetchError: the provider could not be reached.
     """
@@ -157,3 +165,13 @@ def convert_url_to_file(
     markdown = thread_to_markdown(thread, media_url_map=media_map)
     out.write_text(markdown, encoding="utf-8")
     return markdown
+
+
+def render_article_markdown(article: dict) -> str:
+    """Render an X Article's Draft.js content blocks to Markdown.
+
+    ``article`` is the ``tweet["article"]`` payload from the FxEmbed API.
+    """
+    from .articles import render_article_markdown as _render
+
+    return _render(article)
