@@ -111,6 +111,39 @@ def _make_emitter(url: str, source: str, on_progress: ProgressHook | None):
     return emit
 
 
+def _preserve_storage_keys(conn, platform: str, post_id: str, media_items: list) -> None:
+    """Carry S3 ``storage_key`` values across re-ingests (IG-saves parity).
+
+    The fresh provider payload never contains ``storage_key``; without this
+    a re-ingest would wipe the keys the media worker wrote and force the
+    next worker run to redo S3 existence checks for every image. IG saves
+    never has this problem because its resource upsert only touches URL
+    columns, never the S3 key columns. Matches items by URL.
+    """
+    if not media_items:
+        return
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT media FROM social_posts WHERE platform = %s AND post_id = %s",
+            (platform, post_id),
+        )
+        row = cur.fetchone()
+    if not row or not isinstance(row[0], list):
+        return
+    key_by_url = {
+        item["url"]: item["storage_key"]
+        for item in row[0]
+        if isinstance(item, dict) and item.get("url") and item.get("storage_key")
+    }
+    if not key_by_url:
+        return
+    for item in media_items:
+        if isinstance(item, dict) and not item.get("storage_key"):
+            sk = key_by_url.get(item.get("url"))
+            if sk:
+                item["storage_key"] = sk
+
+
 def _upsert_social_post(conn, tweet_dict: dict, *, platform, thread_root_id, position, source_url, markdown_doc) -> bool:
     """Insert/update one social_posts row. Returns True if newly inserted.
 
@@ -121,6 +154,11 @@ def _upsert_social_post(conn, tweet_dict: dict, *, platform, thread_root_id, pos
     so ``reindex.py --pending-only`` picks it up.
     """
     author = tweet_dict.get("author") or {}
+
+    # Never lose S3 keys the media worker already wrote on a re-ingest.
+    media_items = tweet_dict.get("media") or []
+    _preserve_storage_keys(conn, platform, tweet_dict["id"], media_items)
+
     with conn.cursor() as cur:
         cur.execute(
             """
