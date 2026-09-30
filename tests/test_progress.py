@@ -2,9 +2,9 @@ import asyncio
 import unittest
 from unittest.mock import patch
 
-from ig_saves_manager.capture import progress as progress_mod
-from ig_saves_manager.capture.progress import TelegramProgress
-from ig_saves_manager.ingest import pipeline
+from ingest_hub.capture import progress as progress_mod
+from ingest_hub.capture.progress import TelegramProgress
+from ingest_hub.ingest import pipeline
 
 
 class FakeMessage:

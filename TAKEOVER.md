@@ -1,4 +1,4 @@
-# ig-saves-manager takeover brief
+# ingest-hub takeover brief
 
 Evidence baseline: inspected on 2026-09-25 on `main`. Local correction-pass
 changes are present in the working tree, so inspect `git status` before

@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import MagicMock, patch
 
-from ig_saves_manager.media import download
+from ingest_hub.media import download
 
 
 class MediaDownloadTests(unittest.TestCase):
@@ -13,7 +13,7 @@ class MediaDownloadTests(unittest.TestCase):
         response.headers.get.return_value = "image/jpeg"
         response.read.return_value = b"image-bytes"
 
-        with patch("ig_saves_manager.media.download.urlopen", return_value=response) as opened:
+        with patch("ingest_hub.media.download.urlopen", return_value=response) as opened:
             data, content_type = download.download_image_bytes(
                 "https://cdn.example.test/image.jpg",
                 timeout_s=5,
@@ -28,7 +28,7 @@ class MediaDownloadTests(unittest.TestCase):
     @patch.dict(os.environ, {"INSTAGRAM_SESSION_ID": "fallback-session"})
     def test_cdn_403_retries_with_authenticated_cookie(self):
         with patch(
-            "ig_saves_manager.media.download.download_image_bytes",
+            "ingest_hub.media.download.download_image_bytes",
             side_effect=[PermissionError("403"), (b"private-image", "image/jpeg")],
         ) as download_fn:
             result = download.download_image_public_first(

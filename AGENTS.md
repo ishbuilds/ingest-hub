@@ -1,4 +1,4 @@
-# Agent guide for `ig-saves-manager`
+# Agent guide for `ingest-hub`
 
 Read this file first, then `README.md` and `TAKEOVER.md`. This repository owns
 capture and ingestion for the shared Second Brain database; the sibling
@@ -38,14 +38,14 @@ capture and ingestion for the shared Second Brain database; the sibling
 
 ## Source map
 
-- `ig_saves_manager/ingest/` — Instagram and social ingest flows plus job
+- `ingest_hub/ingest/` — Instagram and social ingest flows plus job
   bookkeeping.
-- `ig_saves_manager/capture/` — Telegram polling, Starlette API, progress, and
+- `ingest_hub/capture/` — Telegram polling, Starlette API, progress, and
   background media triggers.
-- `ig_saves_manager/agent/` — LangGraph collection classifier and tools.
-- `ig_saves_manager/media/` — Instagram and social-media download workers plus
+- `ingest_hub/agent/` — LangGraph collection classifier and tools.
+- `ingest_hub/media/` — Instagram and social-media download workers plus
   S3-compatible storage helpers.
-- `ig_saves_manager/rag/` — chunking, provider-switched embeddings, indexing,
+- `ingest_hub/rag/` — chunking, provider-switched embeddings, indexing,
   and vector retrieval.
 - `xthread2md/` — vendored X/Threads fetch, normalization, and Markdown
   rendering.

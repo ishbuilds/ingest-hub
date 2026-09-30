@@ -91,13 +91,13 @@ class MultiPartThreadsIngestTests(unittest.TestCase):
         self.fake_conn = FakeConn()
 
         self._patches = [
-            patch("ig_saves_manager.ingest.social.fetch_thread", return_value=_make_thread(3)),
-            patch("ig_saves_manager.ingest.social.get_conn", return_value=self.fake_conn),
-            patch("ig_saves_manager.ingest.social.insert_pending", return_value="fake-job-id"),
-            patch("ig_saves_manager.ingest.social.mark"),
-            patch("ig_saves_manager.ingest.social.index_social_post"),
-            patch("ig_saves_manager.ingest.social.rag_configured", return_value=False),
-            patch("ig_saves_manager.ingest.social.thread_to_markdown", return_value="# Fake markdown"),
+            patch("ingest_hub.ingest.social.fetch_thread", return_value=_make_thread(3)),
+            patch("ingest_hub.ingest.social.get_conn", return_value=self.fake_conn),
+            patch("ingest_hub.ingest.social.insert_pending", return_value="fake-job-id"),
+            patch("ingest_hub.ingest.social.mark"),
+            patch("ingest_hub.ingest.social.index_social_post"),
+            patch("ingest_hub.ingest.social.rag_configured", return_value=False),
+            patch("ingest_hub.ingest.social.thread_to_markdown", return_value="# Fake markdown"),
         ]
         for p in self._patches:
             p.start()
@@ -108,7 +108,7 @@ class MultiPartThreadsIngestTests(unittest.TestCase):
 
     def test_all_parts_are_upserted(self):
         """All 3 tweets must produce an upsert call — not just the root."""
-        from ig_saves_manager.ingest.social import ingest_social_url
+        from ingest_hub.ingest.social import ingest_social_url
 
         result = ingest_social_url(
             "https://www.threads.com/@tester/post/code0",
@@ -130,7 +130,7 @@ class MultiPartThreadsIngestTests(unittest.TestCase):
 
     def test_positions_are_correct(self):
         """Each part must have position_in_thread = 0, 1, 2 respectively."""
-        from ig_saves_manager.ingest.social import ingest_social_url
+        from ingest_hub.ingest.social import ingest_social_url
 
         ingest_social_url("https://www.threads.com/@tester/post/code0", source="test")
 
@@ -152,7 +152,7 @@ class MultiPartThreadsIngestTests(unittest.TestCase):
 
     def test_all_parts_share_same_root_id(self):
         """Every part's thread_root_id must equal the root post's id."""
-        from ig_saves_manager.ingest.social import ingest_social_url
+        from ingest_hub.ingest.social import ingest_social_url
 
         ingest_social_url("https://www.threads.com/@tester/post/code0", source="test")
 
@@ -167,7 +167,7 @@ class MultiPartThreadsIngestTests(unittest.TestCase):
 
     def test_each_part_has_unique_post_id(self):
         """No two parts should share the same post_id (dedupe key)."""
-        from ig_saves_manager.ingest.social import ingest_social_url
+        from ingest_hub.ingest.social import ingest_social_url
 
         ingest_social_url("https://www.threads.com/@tester/post/code0", source="test")
 
@@ -181,7 +181,7 @@ class MultiPartThreadsIngestTests(unittest.TestCase):
 
     def test_idempotent_reingest_does_not_duplicate(self):
         """Re-ingesting the same URL should upsert the same 3 posts, not add new ones."""
-        from ig_saves_manager.ingest.social import ingest_social_url
+        from ingest_hub.ingest.social import ingest_social_url
 
         # First ingest
         r1 = ingest_social_url("https://www.threads.com/@tester/post/code0", source="test")
@@ -207,7 +207,7 @@ class MultiPartThreadsIngestTests(unittest.TestCase):
 
     def test_success_result_preserves_dry_run_true(self):
         """A successful dry-run must report dry_run=True on the result."""
-        from ig_saves_manager.ingest.social import ingest_social_url
+        from ingest_hub.ingest.social import ingest_social_url
 
         result = ingest_social_url(
             "https://www.threads.com/@tester/post/code0",
@@ -221,7 +221,7 @@ class MultiPartThreadsIngestTests(unittest.TestCase):
 
     def test_success_result_preserves_dry_run_false(self):
         """A live successful ingest must report dry_run=False on the result."""
-        from ig_saves_manager.ingest.social import ingest_social_url
+        from ingest_hub.ingest.social import ingest_social_url
 
         result = ingest_social_url(
             "https://www.threads.com/@tester/post/code0",
@@ -237,7 +237,7 @@ class MultiPartThreadsIngestTests(unittest.TestCase):
         """The upsert SQL must use CASE/IS DISTINCT FROM to preserve embedded_at
         when text or markdown_doc is unchanged, rather than unconditionally
         clearing it."""
-        from ig_saves_manager.ingest.social import ingest_social_url
+        from ingest_hub.ingest.social import ingest_social_url
 
         ingest_social_url("https://www.threads.com/@tester/post/code0", source="test")
 
@@ -256,12 +256,12 @@ class MultiPartThreadsIngestTests(unittest.TestCase):
 
     def test_five_part_thread(self):
         """A 5-part thread should produce exactly 5 upserts."""
-        from ig_saves_manager.ingest.social import ingest_social_url
+        from ingest_hub.ingest.social import ingest_social_url
 
         # Override the mock to return 5 tweets.
         # Replace the patch in self._patches so tearDown cleans up the new one.
         self._patches[0].stop()
-        p = patch("ig_saves_manager.ingest.social.fetch_thread", return_value=_make_thread(5))
+        p = patch("ingest_hub.ingest.social.fetch_thread", return_value=_make_thread(5))
         p.start()
         self._patches[0] = p
 
@@ -284,7 +284,7 @@ class PacingTests(unittest.TestCase):
 
     def test_pace_sleeps_when_too_soon(self):
         """_pace should call time.sleep when called within the gap window."""
-        from ig_saves_manager.ingest import social
+        from ingest_hub.ingest import social
 
         # Set the last fetch timestamp close to the mocked "now" so the gap
         # is smaller than _MIN_FETCH_GAP.
@@ -300,7 +300,7 @@ class PacingTests(unittest.TestCase):
 
     def test_pace_no_sleep_when_gap_exceeded(self):
         """_pace should not sleep when enough time has elapsed."""
-        from ig_saves_manager.ingest import social
+        from ingest_hub.ingest import social
 
         social._last_fetch_ts = 100.0
         timestamps = iter([102.0, 102.0])
@@ -312,7 +312,7 @@ class PacingTests(unittest.TestCase):
 
     def test_pace_lock_exists(self):
         """The pacing lock must be a threading.Lock to serialize concurrent calls."""
-        from ig_saves_manager.ingest import social
+        from ingest_hub.ingest import social
         self.assertIsInstance(social._pace_lock, type(threading.Lock()))
 
 

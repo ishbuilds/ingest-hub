@@ -21,9 +21,9 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from ig_saves_manager.db import get_conn
-from ig_saves_manager.ingest.social import ingest_social_url
-from ig_saves_manager.rag import is_configured as rag_configured, retrieve
+from ingest_hub.db import get_conn
+from ingest_hub.ingest.social import ingest_social_url
+from ingest_hub.rag import is_configured as rag_configured, retrieve
 
 X_URLS = [
     u.strip()

@@ -429,7 +429,7 @@ wheels = [
 ]
 
 [[package]]
-name = "ig-saves-manager"
+name = "ingest-hub"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [

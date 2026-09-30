@@ -19,9 +19,9 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from ig_saves_manager import agent
-from ig_saves_manager.db import get_conn
-from ig_saves_manager.agent import tools as _agent_tools
+from ingest_hub import agent
+from ingest_hub.db import get_conn
+from ingest_hub.agent import tools as _agent_tools
 
 run_agent = agent.run_agent
 

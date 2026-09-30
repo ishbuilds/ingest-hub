@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ig_saves_manager.capture import media_trigger
+from ingest_hub.capture import media_trigger
 
 
 def _result(*, ok=True, dry_run=False, pk=123):
@@ -106,7 +106,7 @@ class EveryIngestPathSchedulesMediaTests(unittest.TestCase):
         import inspect
         import re
 
-        from ig_saves_manager.capture import api, bot, callbacks
+        from ingest_hub.capture import api, bot, callbacks
 
         for module in (api, bot, callbacks):
             source = inspect.getsource(module)
@@ -120,7 +120,7 @@ class EveryIngestPathSchedulesMediaTests(unittest.TestCase):
         import inspect
         import re
 
-        from ig_saves_manager.capture import bot, callbacks
+        from ingest_hub.capture import bot, callbacks
 
         for module in (bot, callbacks):
             source = inspect.getsource(module)

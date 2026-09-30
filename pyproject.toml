@@ -1,5 +1,5 @@
 [project]
-name = "ig-saves-manager"
+name = "ingest-hub"
 version = "0.1.0"
 description = "Sync Instagram saved posts to Supabase - foundation for an AI-powered personal knowledge base"
 readme = "README.md"
@@ -23,4 +23,4 @@ dependencies = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["ig_saves_manager"]
+packages = ["ingest_hub"]

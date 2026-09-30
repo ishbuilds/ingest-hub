@@ -3,8 +3,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from ig_saves_manager.capture import bot, state
-from ig_saves_manager.ingest.models import IngestResult
+from ingest_hub.capture import bot, state
+from ingest_hub.ingest.models import IngestResult
 
 
 class _FakeStatusMessage:

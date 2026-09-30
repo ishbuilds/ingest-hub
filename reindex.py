@@ -17,8 +17,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from ig_saves_manager.db import get_conn
-from ig_saves_manager.rag import is_configured, index_pending, reindex_all
+from ingest_hub.db import get_conn
+from ingest_hub.rag import is_configured, index_pending, reindex_all
 
 
 def main() -> None:

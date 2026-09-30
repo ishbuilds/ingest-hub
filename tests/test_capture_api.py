@@ -10,7 +10,7 @@ from starlette.testclient import TestClient
 from xthread2md.errors import FetchError
 from xthread2md.models import Author, Thread, Tweet
 
-from ig_saves_manager.capture.api import http_ingest
+from ingest_hub.capture.api import http_ingest
 
 
 def _make_tweet(tid, text, position):
@@ -87,23 +87,23 @@ class HttpSocialIngestTests(unittest.TestCase):
         self.client = TestClient(self.app)
 
         self.fetch_patch = patch(
-            "ig_saves_manager.ingest.social.fetch_thread",
+            "ingest_hub.ingest.social.fetch_thread",
             return_value=_make_thread(3),
         )
         self.mock_fetch_thread = self.fetch_patch.start()
         self._patches = [
-            patch("ig_saves_manager.capture.api.INGEST_TOKEN", "test-token"),
-            patch("ig_saves_manager.ingest.social.get_conn", return_value=self.fake_conn),
-            patch("ig_saves_manager.ingest.social.insert_pending", return_value="fake-job-id"),
-            patch("ig_saves_manager.ingest.social.mark"),
-            patch("ig_saves_manager.ingest.social.index_social_post"),
-            patch("ig_saves_manager.ingest.social.rag_configured", return_value=False),
-            patch("ig_saves_manager.ingest.social.thread_to_markdown", return_value="# Fake markdown"),
+            patch("ingest_hub.capture.api.INGEST_TOKEN", "test-token"),
+            patch("ingest_hub.ingest.social.get_conn", return_value=self.fake_conn),
+            patch("ingest_hub.ingest.social.insert_pending", return_value="fake-job-id"),
+            patch("ingest_hub.ingest.social.mark"),
+            patch("ingest_hub.ingest.social.index_social_post"),
+            patch("ingest_hub.ingest.social.rag_configured", return_value=False),
+            patch("ingest_hub.ingest.social.thread_to_markdown", return_value="# Fake markdown"),
             patch(
-                "ig_saves_manager.capture.api.schedule_social_media",
+                "ingest_hub.capture.api.schedule_social_media",
                 side_effect=lambda result: self.scheduled.append(result),
             ),
-            patch("ig_saves_manager.ingest.social.time.sleep", return_value=None),
+            patch("ingest_hub.ingest.social.time.sleep", return_value=None),
         ]
         for patcher in self._patches:
             patcher.start()

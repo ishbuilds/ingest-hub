@@ -1,4 +1,4 @@
-# ig-saves-manager
+# ingest-hub
 
 Capture and ingestion service for a personal Second Brain archive. Telegram
 accepts every supported source, the authenticated HTTP API accepts Instagram
@@ -152,9 +152,9 @@ through to Instagram validation and return an error.
 
 ## Retrieval and AI
 
-- The LangGraph agent in `ig_saves_manager/agent/` classifies Instagram saves
+- The LangGraph agent in `ingest_hub/agent/` classifies Instagram saves
   against existing collections.
-- `ig_saves_manager/rag/` chunks content and writes provider-generated vectors
+- `ingest_hub/rag/` chunks content and writes provider-generated vectors
   to pgvector.
 - New ingests attempt inline indexing only when embeddings are configured.
   Failures leave `embedded_at` null and do not fail ingestion.
