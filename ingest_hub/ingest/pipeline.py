@@ -26,6 +26,7 @@ from ingest_hub.ingest.jobs import (
 from ingest_hub.ingest.models import IngestResult
 from ingest_hub.rag import index_saved_post, is_configured as rag_configured
 from ingest_hub.instagram_access import InstagramAccessError, fetch_media_from_url
+from ingest_hub.media.reel_worker import enqueue_reel_job
 
 AUTO_SOURCE = "llm_auto"
 
@@ -249,6 +250,15 @@ def _ingest_pipeline(
             emit("saved", "simulated")
         else:
             emit("saved", "new post" if inserted else "already existed")
+
+        # Queue reel videos for the reel-worker (video -> S3 archival).
+        # Non-fatal: a queue failure must never break a successful ingest.
+        if not dry_run and post_pk and media_row.get("media_type") == 2:
+            try:
+                if enqueue_reel_job(conn, post_pk):
+                    emit("reel_queued", str(post_pk))
+            except Exception as exc:
+                print(f"[ingest] reel enqueue failed (non-fatal): {exc}")
 
         assignments: list[dict] = []
         reasoning = ""

@@ -31,3 +31,7 @@ def object_exists(client: Minio, bucket: str, key: str) -> bool:
         return True
     except Exception:
         return False
+
+
+def delete_object(client: Minio, bucket: str, key: str) -> None:
+    client.remove_object(bucket, key)

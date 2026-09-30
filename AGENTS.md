@@ -30,7 +30,9 @@ capture and ingestion for the shared Second Brain database; the sibling
 - Do not mix live and dry-run agent requests concurrently: dry-run state is
   process-global in `agent/tools.py`.
 - Object-storage work is best-effort and in-process after capture. The batch
-  workers are the recovery path; there is no durable queue.
+  workers are the recovery path. Reel videos additionally use the durable
+  `reel_jobs` queue (migration 008): enqueuers insert `pending` rows and the
+  `reel-worker` service claims them with `SELECT ... FOR UPDATE SKIP LOCKED`.
 - Never commit `.env`, credentials, session cookies, tokens, private archive
   data, or provider responses containing sensitive data.
 - Add focused tests for behavior changes. Do not run live Instagram, Telegram,

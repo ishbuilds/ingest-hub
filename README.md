@@ -107,6 +107,14 @@ uv run ingest.py --url "https://www.instagram.com/reel/.../" --collection "Fitne
 # Process Instagram media
 uv run media_worker.py --failed-only
 
+# Reel video worker (drains the reel_jobs queue; also runs as a
+# docker-compose service named reel-worker)
+uv run -m ingest_hub.media.reel_worker
+
+# Enqueue reel archival for older reels missing videos
+uv run backfill_reels.py --dry-run
+uv run backfill_reels.py --limit 50
+
 # Backfill pending embeddings or rebuild the complete vector index
 uv run reindex.py
 uv run reindex.py --pending-only
@@ -166,7 +174,10 @@ through to Instagram validation and return an error.
 
 The Instagram worker downloads thumbnails, writes stable storage keys, and
 stores video placeholder JSON rather than full videos. The social worker uploads
-images while leaving video URLs external. Storage uses a MinIO-compatible API;
+images while leaving video URLs external. Reel videos are the exception: new
+reel ingests enqueue a `reel_jobs` row and the `reel-worker` service downloads
+the MP4 to `posts/{pk}/video.mp4` (replacing the placeholder), refreshing
+expired CDN URLs via the authenticated session. Storage uses a MinIO-compatible API;
 the current consumer may use Storj or another S3-compatible provider.
 
 ## Verification

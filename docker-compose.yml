@@ -27,3 +27,22 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  # Reel video archival worker. Drains the durable reel_jobs queue
+  # (migration 008) with 4 threads: download reel -> S3, refresh expired
+  # CDN URLs, retry with backoff. Same code path serves new Telegram
+  # ingests and the backfill_reels.py nightly enqueue.
+  reel-worker:
+    build: .
+    env_file: .env
+    environment:
+      REEL_WORKER_THREADS: "4"
+      REEL_WORKER_POLL_SECONDS: "30"
+    command: ["python", "-m", "ingest_hub.media.reel_worker"]
+    restart: unless-stopped
+    init: true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

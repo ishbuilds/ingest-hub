@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS saved_posts (
     local_video_path     TEXT,
     local_thumbnail_path TEXT,
     transcript           TEXT,           -- populated by transcription worker
+    transcript_json      JSONB,          -- raw Speechmatics result (speaker labels etc.)
+    transcript_status    TEXT            NOT NULL DEFAULT 'pending',
+    transcribed_at       TIMESTAMPTZ,    -- when the transcript was finalized
     embedded_at          TIMESTAMPTZ,    -- when caption+transcript were embedded
     media_skipped        BOOLEAN         NOT NULL DEFAULT FALSE,  -- permanently skip 403 failures
     notes                TEXT,           -- user-authored notes (added via MyBrainHub FE)
@@ -60,6 +63,31 @@ CREATE INDEX IF NOT EXISTS idx_saved_posts_first_seen_at ON saved_posts (first_s
 CREATE INDEX IF NOT EXISTS idx_saved_posts_author        ON saved_posts (author_username);
 CREATE INDEX IF NOT EXISTS idx_saved_posts_media_type    ON saved_posts (media_type);
 CREATE INDEX IF NOT EXISTS idx_saved_posts_raw_json      ON saved_posts USING gin (raw_json);
+
+-- ------------------------------------------------------------
+-- reel_jobs
+-- Durable queue for reel video processing (new in migration 008).
+-- Enqueuers (Telegram ingest, backfill_reels.py) insert 'pending'
+-- rows; reel-worker claims them with SELECT ... FOR UPDATE
+-- SKIP LOCKED. Partial unique index = one active job per post.
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS reel_jobs (
+    id            SERIAL PRIMARY KEY,
+    saved_post_pk BIGINT NOT NULL REFERENCES saved_posts(pk) ON DELETE CASCADE,
+    status        TEXT NOT NULL DEFAULT 'pending'
+                  CHECK (status IN ('pending', 'processing', 'done', 'failed', 'skipped')),
+    attempts      INT NOT NULL DEFAULT 0,
+    last_error    TEXT,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS reel_jobs_one_active_per_post
+    ON reel_jobs (saved_post_pk)
+    WHERE status IN ('pending', 'processing');
+
+CREATE INDEX IF NOT EXISTS reel_jobs_status_idx
+    ON reel_jobs (status);
 
 -- ------------------------------------------------------------
 -- saved_post_resources

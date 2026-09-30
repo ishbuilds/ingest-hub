@@ -27,6 +27,94 @@ _IMAGE_CT_TO_EXT: dict[str, str] = {
 
 _ALLOWED_IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".bmp"}
 
+_VIDEO_CT_TO_EXT: dict[str, str] = {
+    "video/mp4": ".mp4",
+    "video/quicktime": ".mov",
+    "video/webm": ".webm",
+}
+
+_ALLOWED_VIDEO_EXTS = {".mp4", ".mov", ".webm"}
+
+
+class VideoTooLargeError(ValueError):
+    """Raised when a video exceeds the configured byte cap."""
+
+
+def guess_video_ext(url: str, content_type: str | None) -> str:
+    if content_type:
+        base = content_type.split(";", 1)[0].strip().lower()
+        if base in _VIDEO_CT_TO_EXT:
+            return _VIDEO_CT_TO_EXT[base]
+    suffix = Path(urlparse(url).path).suffix.lower()
+    if suffix in _ALLOWED_VIDEO_EXTS:
+        return suffix
+    return ".mp4"
+
+
+def download_video_bytes(
+    url: str,
+    timeout_s: float,
+    user_agent: str,
+    *,
+    max_bytes: int,
+    authenticated: bool = False,
+) -> tuple[bytes, str]:
+    """Download video bytes, streamed in chunks with a hard size cap."""
+    headers = {
+        "User-Agent": user_agent,
+        "Accept": "video/mp4,video/*,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": "https://www.instagram.com/",
+        "Origin": "https://www.instagram.com",
+        "Cache-Control": "no-cache",
+    }
+    if authenticated:
+        session_id = os.environ.get("INSTAGRAM_SESSION_ID", "").strip()
+        if session_id:
+            headers["Cookie"] = f"sessionid={session_id}"
+    try:
+        with urlopen(Request(url, headers=headers), timeout=timeout_s) as resp:
+            ct = resp.headers.get("Content-Type", "video/mp4")
+            base_ct = ct.split(";", 1)[0].strip().lower()
+            if base_ct and not base_ct.startswith("video/"):
+                raise ValueError(f"Unexpected Content-Type: {base_ct!r}")
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = resp.read(256 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise VideoTooLargeError(
+                        f"Video exceeds {max_bytes} byte cap "
+                        f"({total / 1024 / 1024:.1f} MiB read)"
+                    )
+                chunks.append(chunk)
+            data = b"".join(chunks)
+            if not data:
+                raise ValueError("Empty response body")
+            return data, ct
+    except HTTPError as exc:
+        if exc.code == 403:
+            raise PermissionError(f"HTTP 403 — {build_403_hint(url)}") from exc
+        raise
+
+
+def download_video_public_first(
+    url: str, timeout_s: float, user_agent: str, *, max_bytes: int
+) -> tuple[bytes, str]:
+    """Download video without credentials, retrying a 403 with the session cookie."""
+    try:
+        return download_video_bytes(url, timeout_s, user_agent, max_bytes=max_bytes)
+    except PermissionError:
+        if not os.environ.get("INSTAGRAM_SESSION_ID", "").strip():
+            raise
+        print("  Public CDN access denied; trying authenticated fallback...")
+        return download_video_bytes(
+            url, timeout_s, user_agent, max_bytes=max_bytes, authenticated=True
+        )
+
 
 def guess_ext(url: str, content_type: str | None) -> str:
     if content_type:
