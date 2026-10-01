@@ -22,6 +22,9 @@ This repo owns capture and ingestion for the shared Second Brain database. The s
 - Reel queue: enqueuers insert pending rows, the reel-worker claims them with `SELECT ... FOR UPDATE SKIP LOCKED`.
 - Media work after capture is best-effort and in-process. The batch workers are the recovery path.
 - Never commit `.env`, credentials, session cookies, tokens, or private archive data.
+- Keep `CHANGELOG.md` current: every change pushed to `main` adds an entry
+  under `[Unreleased]` (Added / Changed / Fixed / Removed, with the commit
+  reference); move the section to a dated heading when cutting a release.
 - Add focused tests for behavior changes. Do not run live provider, database, storage, or model checks without confirming the target first.
 
 ## Source map

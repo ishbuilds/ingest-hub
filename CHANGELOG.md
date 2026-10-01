@@ -3,6 +3,9 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Compiled from the project's commit history; each entry references its commit.
+Going forward, every change pushed to main adds an entry here.
+
+## [Unreleased]
 
 ## [2026-10-01]
 
