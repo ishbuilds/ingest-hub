@@ -241,6 +241,32 @@ class SameAuthorChainTests(unittest.TestCase):
         self.assertEqual(len(thread), 1)
         self.assertEqual(thread.tweets[0].id, "602")
 
+    def test_replying_to_as_plain_string(self):
+        """Some API responses carry replying_to as a plain screen-name string.
+
+        The ancestor walk must handle it like the dict shape instead of
+        raising AttributeError ('str' object has no attribute 'get').
+        """
+        def string_payload(id, screen_name, parent_id, parent_screen):
+            p = _payload(
+                id=id, screen_name=screen_name,
+                replying_to_status=parent_id,
+                replying_to_screen=None,
+            )
+            p["replying_to"] = parent_screen  # plain string, not {"screen_name": ...}
+            return p
+
+        thread = self._run(
+            {
+                "700": string_payload(700, "alice", 699, "alice"),
+                "699": string_payload(699, "alice", 698, "alice"),
+                "698": _payload(id=698, screen_name="alice"),
+            },
+            "alice", 700,
+        )
+        self.assertEqual(len(thread), 3)
+        self.assertEqual([t.id for t in thread.tweets], ["698", "699", "700"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -88,8 +88,7 @@ class FxTwitterProvider(ThreadProvider):
         # ── Walk up the reply-parent chain. ──
         parent_id = payload.get("replying_to_status")
         if parent_id and target_author:
-            parent_user = payload.get("replying_to") or {}
-            screen = parent_user.get("screen_name") or screen
+            screen = _replying_to_screen(payload) or screen
             status_id = str(parent_id)
         else:
             parent_id = None
@@ -120,8 +119,7 @@ class FxTwitterProvider(ThreadProvider):
             parent_id = parent_payload.get("replying_to_status")
             if not parent_id:
                 break
-            parent_user = parent_payload.get("replying_to") or {}
-            screen = parent_user.get("screen_name") or screen
+            screen = _replying_to_screen(parent_payload) or screen
             status_id = str(parent_id)
 
         chain.reverse()
@@ -183,6 +181,22 @@ def _normalized_author_identity(payload: Dict[str, Any]) -> Optional[str]:
     if not normalized or normalized in _PLACEHOLDER_AUTHOR_HANDLES:
         return None
     return normalized
+
+def _replying_to_screen(payload: Dict[str, Any]) -> Optional[str]:
+    """Screen name of the replied-to author, or None.
+
+    The provider usually returns ``replying_to`` as a dict with a
+    ``screen_name`` key, but some responses carry it as a plain string.
+    """
+    parent_user = payload.get("replying_to")
+    if isinstance(parent_user, dict):
+        screen = parent_user.get("screen_name")
+    elif isinstance(parent_user, str):
+        screen = parent_user
+    else:
+        return None
+    screen = screen.strip() if isinstance(screen, str) else ""
+    return screen or None
 
 
 # -- Parsing ------------------------------------------------------------
