@@ -1,3 +1,4 @@
+"""Tests for the reel video archival worker: queue claim, download, upload."""
 import unittest
 from unittest.mock import MagicMock, patch
 

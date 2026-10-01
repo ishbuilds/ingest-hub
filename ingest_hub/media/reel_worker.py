@@ -62,6 +62,8 @@ def enqueue_reel_job(conn, saved_post_pk: int) -> bool:
 
 def _claim_job(conn) -> dict | None:
     """Atomically claim one pending job. Returns None when the queue is empty."""
+    # SKIP LOCKED lets parallel workers skip rows locked by a sibling
+    # instead of blocking on them.
     with conn.cursor() as cur:
         cur.execute(
             """

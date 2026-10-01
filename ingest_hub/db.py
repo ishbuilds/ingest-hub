@@ -14,6 +14,8 @@ def get_conn():
     return psycopg.connect(
         os.environ["DATABASE_URL"],
         sslmode=os.environ.get("DB_SSLMODE", "require"),
+        # Never use server-side prepared statements: they break under
+        # pgbouncer-style transaction pooling.
         prepare_threshold=None,
     )
 

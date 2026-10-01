@@ -1,3 +1,4 @@
+"""Tests for public-first Instagram media access with authenticated fallback."""
 import os
 import unittest
 from unittest.mock import Mock, patch

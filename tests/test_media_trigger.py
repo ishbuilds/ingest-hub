@@ -1,3 +1,4 @@
+"""Tests for background media persistence triggers after capture."""
 import asyncio
 import unittest
 from types import SimpleNamespace

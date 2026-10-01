@@ -1,3 +1,4 @@
+"""Tests for Telegram ingest progress updates."""
 import asyncio
 import unittest
 from unittest.mock import patch

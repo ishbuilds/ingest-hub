@@ -1,3 +1,4 @@
+"""Tests for media downloads: public CDN first, session cookie never leaks."""
 import os
 import unittest
 from unittest.mock import MagicMock, patch
