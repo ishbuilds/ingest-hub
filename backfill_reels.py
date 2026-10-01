@@ -28,7 +28,7 @@ def find_reels_needing_video_backfill(conn, limit: int = 0) -> list[tuple]:
         " FROM saved_posts"
         " WHERE media_type = 2"
         " AND (storage_video_key IS NULL"
-        "      OR storage_video_key LIKE '%.placeholder.json')"
+        "      OR storage_video_key LIKE '%%.placeholder.json')"
         " AND NOT media_skipped"
         " ORDER BY first_seen_at DESC"
     )

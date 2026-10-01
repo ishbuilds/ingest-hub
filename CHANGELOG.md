@@ -7,6 +7,12 @@ Going forward, every change pushed to main adds an entry here.
 
 ## [Unreleased]
 
+### Fixed
+- `backfill_reels.py` no longer crashes before enqueueing anything: the
+  literal `%` in the `LIKE '%.placeholder.json'` pattern is now escaped as
+  `%%`, which `psycopg` requires (it raised `psycopg.ProgrammingError`
+  otherwise). Added `tests/test_backfill_reels.py` to guard the pattern.
+
 ## [2026-10-01]
 
 ### Fixed
