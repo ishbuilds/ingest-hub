@@ -7,6 +7,13 @@ Going forward, every change pushed to main adds an entry here.
 
 ## [Unreleased]
 
+### Changed
+- The reel worker now checks a stored video URL's signed expiry (`oe` param)
+  before downloading: already-expired URLs skip the doomed public attempt and
+  its cookie retry and go straight to the metadata refresh. Backfill jobs no
+  longer burn two guaranteed-403 requests (one of them authenticated) per
+  reel; the cookie stays a fallback-only path.
+
 ### Fixed
 - `backfill_reels.py` no longer crashes before enqueueing anything: the
   literal `%` in the `LIKE '%.placeholder.json'` pattern is now escaped as

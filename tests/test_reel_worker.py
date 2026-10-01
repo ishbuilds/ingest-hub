@@ -1,5 +1,6 @@
 """Tests for the reel video archival worker: queue claim, download, upload."""
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 from ingest_hub.media import reel_worker
@@ -177,6 +178,67 @@ class VideoDownloadTests(unittest.TestCase):
         )
         self.assertEqual(guess_video_ext("http://x/v.mov", None), ".mov")
         self.assertEqual(guess_video_ext("http://x/v", None), ".mp4")
+
+
+class DownloadWithRefreshTests(unittest.TestCase):
+    """An already-expired signed CDN URL must skip the doomed first attempt.
+
+    The public try and its cookie retry would both 403 for certain, so the
+    worker goes straight to the metadata refresh instead of burning requests
+    (and cookie uses) on the dead URL.
+    """
+
+    @staticmethod
+    def _url_with_expiry(offset_seconds: int) -> str:
+        ts = int(datetime.now(timezone.utc).timestamp()) + offset_seconds
+        return f"http://cdn/v.mp4?oe={ts:x}"
+
+    def test_expired_url_skips_straight_to_refresh(self):
+        with patch(
+            "ingest_hub.media.reel_worker.download_video_public_first",
+            return_value=(b"videobytes", "video/mp4"),
+        ) as dl, patch(
+            "ingest_hub.media.reel_worker._refresh_post_from_ig",
+            return_value={"video_url": "http://cdn/new.mp4"},
+        ) as refresh:
+            data, ct = reel_worker._download_with_refresh(
+                1, "abc", self._url_with_expiry(-86400)
+            )
+        self.assertEqual(data, b"videobytes")
+        self.assertEqual(ct, "video/mp4")
+        refresh.assert_called_once_with(1, "abc")
+        dl.assert_called_once()
+        # Only the retry with the fresh URL; the expired URL was never fetched.
+        self.assertEqual(dl.call_args.args[0], "http://cdn/new.mp4")
+
+    def test_unexpired_url_keeps_403_then_refresh_flow(self):
+        url = self._url_with_expiry(86400)
+        with patch(
+            "ingest_hub.media.reel_worker.download_video_public_first",
+            side_effect=[PermissionError("403"), (b"videobytes", "video/mp4")],
+        ) as dl, patch(
+            "ingest_hub.media.reel_worker._refresh_post_from_ig",
+            return_value={"video_url": "http://cdn/new.mp4"},
+        ) as refresh:
+            data, _ = reel_worker._download_with_refresh(1, "abc", url)
+        self.assertEqual(data, b"videobytes")
+        refresh.assert_called_once_with(1, "abc")
+        self.assertEqual(len(dl.call_args_list), 2)
+        self.assertEqual(dl.call_args_list[0].args[0], url)
+        self.assertEqual(dl.call_args_list[1].args[0], "http://cdn/new.mp4")
+
+    def test_url_without_expiry_param_uses_normal_flow(self):
+        with patch(
+            "ingest_hub.media.reel_worker.download_video_public_first",
+            return_value=(b"videobytes", "video/mp4"),
+        ) as dl, patch(
+            "ingest_hub.media.reel_worker._refresh_post_from_ig",
+        ) as refresh:
+            data, _ = reel_worker._download_with_refresh(1, "abc", "http://cdn/v.mp4")
+        self.assertEqual(data, b"videobytes")
+        refresh.assert_not_called()
+        dl.assert_called_once()
+        self.assertEqual(dl.call_args.args[0], "http://cdn/v.mp4")
 
 
 if __name__ == "__main__":

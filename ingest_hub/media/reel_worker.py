@@ -14,12 +14,14 @@ import concurrent.futures
 import os
 import signal
 import threading
+from datetime import datetime, timezone
 
 from ingest_hub.db import get_conn
 from ingest_hub.media.download import (
     _DEFAULT_UA,
     VideoTooLargeError,
     download_video_public_first,
+    extract_ig_cdn_expiry,
     guess_video_ext,
 )
 from ingest_hub.media.storage import (
@@ -130,12 +132,22 @@ def _is_placeholder_key(key: str | None) -> bool:
 def _download_with_refresh(post_pk: int, code: str, video_url: str) -> tuple[bytes, str]:
     """Download a reel video, refreshing an expired CDN URL once via instagrapi."""
     ua = os.environ.get("MEDIA_USER_AGENT", _DEFAULT_UA)
-    try:
-        return download_video_public_first(
-            video_url, TIMEOUT_SECONDS, ua, max_bytes=MAX_VIDEO_BYTES
+    expiry = extract_ig_cdn_expiry(video_url)
+    if expiry is not None and expiry <= datetime.now(timezone.utc):
+        # The signed CDN URL is already expired: the public attempt and its
+        # cookie retry would both 403 for certain, so skip straight to the
+        # refresh instead of burning requests (and cookie uses) on it.
+        print(
+            f"  [reel {post_pk}] stored video URL expired"
+            f" {expiry:%Y-%m-%d}; refreshing from Instagram..."
         )
-    except PermissionError:
-        print(f"  [reel {post_pk}] 403 on video — refreshing from Instagram...")
+    else:
+        try:
+            return download_video_public_first(
+                video_url, TIMEOUT_SECONDS, ua, max_bytes=MAX_VIDEO_BYTES
+            )
+        except PermissionError:
+            print(f"  [reel {post_pk}] 403 on video — refreshing from Instagram...")
     refreshed = _refresh_post_from_ig(post_pk, code)
     fresh_url = (refreshed or {}).get("video_url") or ""
     if not fresh_url or fresh_url == video_url:
