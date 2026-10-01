@@ -1,0 +1,105 @@
+# Changelog — ingest-hub
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+Compiled from the project's commit history; each entry references its commit.
+
+## [2026-10-01]
+
+### Fixed
+- Reel worker now recovers stale `processing` jobs on startup: orphaned jobs
+  are reset to `pending`, so a SIGKILLed/OOM container can no longer leave
+  them stuck forever (`process_reel_job` is idempotent, so this is safe).
+  Added a `reel_queue_status.py` one-shot report with per-status counts, the
+  oldest pending job, and recent failures. (`d50d068c`)
+- Reel enqueue failures are now confined to a savepoint: a queue failure
+  (e.g. a missing `reel_jobs` table) rolls back only the enqueue instead of
+  poisoning the whole ingest transaction. (`c2d8937e`)
+- The X thread-walk no longer crashes when the API returns `replying_to` as a
+  plain screen-name string instead of `{"screen_name": ...}`; both walk sites
+  now handle both shapes. (`81f1022a`)
+
+## [2026-09-30]
+
+### Added
+- Reel video archival: a job queue plus worker that downloads Reel videos and
+  uploads them to S3. (`54371dcd`)
+- `backfill_social_media.py`: attaches S3 storage keys to older social-media
+  rows. (`deecf7fc`)
+- Re-ingesting a deleted post now preserves its S3 storage key and re-links
+  the existing archived object (a DB delete no longer loses the media).
+  (`fb96e240`)
+- X Article acquisition, self-contained inside the vendored `xthread2md`
+  (no external dependency). (`e36239d6`)
+- MIT License. (`009aed03`)
+
+### Changed
+- Project renamed to **ingest-hub**. (`55ebf3b4`)
+- Docs rewritten in plain language; stale docs dropped. (`d8395859`)
+
+## [2026-09-23] – [2026-09-25]
+
+### Added
+- X and Threads post ingestion with a shared pgvector RAG store; Reels are
+  embedded inline. (`63713bb3`)
+- Embeddings via Azure Foundry, Ollama, and any OpenAI-compatible provider.
+  (`b89675a0`)
+- `social_post_collections` junction table for organizing posts into
+  collections. (`715852c3`)
+- Platform-aware Telegram bot messages and help text. (`b026d9d9`)
+- Test coverage for multi-part Threads ingestion. (`57720e81`)
+
+### Fixed
+- The social ingest correction pass is hardened. (`b51b6359`)
+- Clear error message for unsupported URLs in the Telegram bot. (`020bff2f`)
+
+## [2026-09-05]
+
+### Added
+- Live progress updates and stage logging for ingests. (`f9a774f1`)
+- User-authored notes column on saved posts. (`f5278214`)
+
+### Fixed
+- Agent import routing that sent every post to Inbox. (`8571f4be`)
+- Media worker trigger on Telegram ingest paths. (`cc5dbc69`)
+
+## [2026-08-28]
+
+### Added
+- LLM support for `max_completion_tokens` and reasoning effort. (`707b235a`)
+
+### Changed
+- Package layout refactored; assorted bugs fixed. (`07b3e246`)
+- Instagram media now tries the public CDN first and falls back to login.
+  (`32a9ec53`)
+
+## [2026-08-24] – [2026-08-25]
+
+### Added
+- MinIO media worker; storage keys persisted in the database. (`4a903443`)
+
+### Changed
+- Collection search, URL-only parsing, and media worker fixes. (`b90a3d50`)
+- Media worker setup and storage schema documented. (`2e239e4b`)
+
+## [2026-08-22]
+
+### Added
+- LangGraph agent that classifies posts into collections. (`d327ff31`)
+- Initial commit: Telegram bot captures Instagram saves into Postgres.
+  (`fa4125d2`)
+
+### Changed
+- Dry-run and live ingest paths unified. (`44693165`)
+
+## [2026-09-24]
+
+### Added
+- Full X Articles ingested via the carrying post URL. (`f89566d9`)
+- Social media images downloaded to S3. (`dd0ef9ca`)
+
+### Changed
+- README and agent guide rewritten for the social pipeline. (`34dfc7d9`)
+
+### Removed
+- The web clipper experiment. (`a1ca6c00`)
