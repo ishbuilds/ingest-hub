@@ -4,7 +4,8 @@ from __future__ import annotations
 import json
 import re
 import sys
-from typing import Callable
+from contextlib import contextmanager
+from typing import Callable, Iterator
 from uuid import UUID
 
 from ingest_hub import agent
@@ -29,6 +30,25 @@ from ingest_hub.instagram_access import InstagramAccessError, fetch_media_from_u
 from ingest_hub.media.reel_worker import enqueue_reel_job
 
 AUTO_SOURCE = "llm_auto"
+
+
+@contextmanager
+def _savepoint(conn, name: str) -> Iterator[None]:
+    """Run the block inside a savepoint; roll back only the block on error.
+
+    A failed reel enqueue (e.g. missing reel_jobs table) used to abort the
+    open ingest transaction, poisoning every statement after it. The savepoint
+    confines the rollback to the enqueue so the successful ingest continues.
+    """
+    conn.execute(f"SAVEPOINT {name}")
+    try:
+        yield
+    except Exception:
+        conn.execute(f"ROLLBACK TO SAVEPOINT {name}")
+        raise
+    else:
+        conn.execute(f"RELEASE SAVEPOINT {name}")
+
 
 _INSTAGRAM_URL_RE = re.compile(
     r"(https?://(?:www\.|m\.)?instagram\.com/(?:reel|reels|p|tv)/[A-Za-z0-9_-]+/?)",
@@ -253,10 +273,13 @@ def _ingest_pipeline(
 
         # Queue reel videos for the reel-worker (video -> S3 archival).
         # Non-fatal: a queue failure must never break a successful ingest.
+        # The savepoint keeps a failed enqueue from aborting the open
+        # ingest transaction; the ingest continues on the rolled-back state.
         if not dry_run and post_pk and media_row.get("media_type") == 2:
             try:
-                if enqueue_reel_job(conn, post_pk):
-                    emit("reel_queued", str(post_pk))
+                with _savepoint(conn, "reel_enqueue"):
+                    if enqueue_reel_job(conn, post_pk):
+                        emit("reel_queued", str(post_pk))
             except Exception as exc:
                 print(f"[ingest] reel enqueue failed (non-fatal): {exc}")
 
