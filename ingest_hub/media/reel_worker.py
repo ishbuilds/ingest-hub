@@ -60,6 +60,31 @@ def enqueue_reel_job(conn, saved_post_pk: int) -> bool:
         return cur.rowcount == 1
 
 
+def _recover_stale_processing(conn) -> int:
+    """Reset 'processing' jobs orphaned by a crashed worker back to 'pending'.
+
+    Runs once at worker startup. A container killed mid-download (SIGKILL
+    after the stop grace period, OOM, host reboot) never gets to mark its
+    job, and the claim loop only selects 'pending' rows — without this,
+    those jobs would sit in 'processing' forever.
+
+    Safe to re-run: ``process_reel_job`` is idempotent (it skips posts that
+    already have a real archived video and reuses existing storage objects),
+    so a job recovered while its old worker is somehow still alive just gets
+    processed twice with the same result.
+
+    Assumes a single reel-worker process (the NAS compose setup).
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE reel_jobs SET status = 'pending', updated_at = now() "
+            "WHERE status = 'processing'"
+        )
+        recovered = cur.rowcount
+    conn.commit()
+    return recovered
+
+
 def _claim_job(conn) -> dict | None:
     """Atomically claim one pending job. Returns None when the queue is empty."""
     # SKIP LOCKED lets parallel workers skip rows locked by a sibling
@@ -229,6 +254,17 @@ def main() -> int:
         f" (max {MAX_VIDEO_BYTES / 1024 / 1024:.0f} MiB per video)",
         flush=True,
     )
+    conn = get_conn()
+    try:
+        recovered = _recover_stale_processing(conn)
+    finally:
+        conn.close()
+    if recovered:
+        print(
+            f"[reel-worker] recovered {recovered} stale 'processing' job(s)"
+            " from a previous run",
+            flush=True,
+        )
     with concurrent.futures.ThreadPoolExecutor(
         max_workers=THREADS, thread_name_prefix="reel"
     ) as executor:
