@@ -8,6 +8,9 @@ Going forward, every change pushed to main adds an entry here.
 ## [Unreleased]
 
 ### Changed
+- `INSTAGRAM_SESSION_ID` is now optional for the capture service: startup
+  validation no longer requires it. Instagram lookup stays public-first and
+  the session cookie remains a fallback-only path when configured.
 - The reel worker now checks a stored video URL's signed expiry (`oe` param)
   before downloading: already-expired URLs skip the doomed public attempt and
   its cookie retry and go straight to the metadata refresh. Backfill jobs no

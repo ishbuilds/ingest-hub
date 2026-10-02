@@ -13,13 +13,16 @@ CAPTURE_PORT = int(os.environ.get("CAPTURE_PORT", "8787"))
 
 
 def validate() -> None:
-    """Exit if any required capture env var is missing."""
+    """Exit if any required capture env var is missing.
+
+    INSTAGRAM_SESSION_ID is intentionally optional: Instagram lookup is
+    public-first and the authenticated session is only a fallback.
+    """
     _missing = [
         k for k, v in {
             "TELEGRAM_BOT_TOKEN": TELEGRAM_BOT_TOKEN,
             "TELEGRAM_ALLOWED_CHAT_ID": TELEGRAM_ALLOWED_CHAT_ID_RAW,
             "INGEST_TOKEN": INGEST_TOKEN,
-            "INSTAGRAM_SESSION_ID": INSTAGRAM_SESSION_ID,
             "DATABASE_URL": DATABASE_URL,
         }.items() if not v
     ]
