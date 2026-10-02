@@ -10,7 +10,7 @@ Going forward, every change pushed to main adds an entry here.
 ### Added
 - `backfill_reels.py --collection <name>`: only enqueue reels in the named
   collection (matched case-insensitively); combines with `--limit`. Unknown
-  names print the available collections instead of failing.
+  names print the available collections instead of failing. (`d9f71b90`)
 
 ### Changed
 - `INSTAGRAM_SESSION_ID` is now optional for the capture service: startup
