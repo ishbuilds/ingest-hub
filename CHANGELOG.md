@@ -10,7 +10,7 @@ Going forward, every change pushed to main adds an entry here.
 ### Added
 - `check_stale_uploads.py`: list incomplete multipart uploads in the MinIO
   bucket (dry run by default; `--abort` cleans them up). Uses the standard
-  `MINIO_*` env vars.
+  `MINIO_*` env vars. (`b161f518`)
 
 ### Fixed
 - The reel worker now probes storage for an existing video object *before*
