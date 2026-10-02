@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 
 from ingest_hub.db import get_conn
 from ingest_hub.media.download import (
+    _ALLOWED_VIDEO_EXTS,
     _DEFAULT_UA,
     VideoTooLargeError,
     download_video_public_first,
@@ -158,6 +159,28 @@ def _download_with_refresh(post_pk: int, code: str, video_url: str) -> tuple[byt
     )
 
 
+def _finalize_reel_archive(conn, minio_client, bucket, pk, key, video_key) -> None:
+    """Record the archived video key and clean up the thumbnail placeholder.
+
+    The DB update is a single commit, so a kill either lands it fully or not
+    at all — there is no half-written state.
+    """
+    # Clean up the JSON placeholder the thumbnail worker left behind.
+    if _is_placeholder_key(video_key):
+        try:
+            delete_object(minio_client, bucket, video_key)
+        except Exception as exc:
+            print(f"  [reel {pk}] placeholder cleanup failed (non-fatal): {exc}")
+
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE saved_posts SET storage_video_key = %s, storage_bucket = %s,"
+            " downloaded_at = now() WHERE pk = %s",
+            (key, bucket, pk),
+        )
+    conn.commit()
+
+
 def process_reel_job(conn, job: dict) -> str:
     """Process one claimed job. Returns 'done' or 'skipped'.
 
@@ -180,13 +203,24 @@ def process_reel_job(conn, job: dict) -> str:
     if not video_url:
         raise ValueError("no video_url stored for reel")
 
+    minio_client = get_minio_client()
+    bucket = os.environ.get("MINIO_BUCKET", "ig-saves")
+    ensure_bucket(minio_client, bucket)
+
+    # Fast path: a previous run may have uploaded the video but been killed
+    # before the DB update. The key is deterministic per post, so probe all
+    # playable extensions and reuse the object without re-downloading.
+    for ext in sorted(_ALLOWED_VIDEO_EXTS):
+        key = f"posts/{pk}/video{ext}"
+        if object_exists(minio_client, bucket, key):
+            print(f"  [reel {pk}] {key} already in storage, reusing (skipped download)")
+            _finalize_reel_archive(conn, minio_client, bucket, pk, key, video_key)
+            return "done"
+
     data, content_type = _download_with_refresh(pk, code or "", video_url)
     ext = guess_video_ext(video_url, content_type)
     key = f"posts/{pk}/video{ext}"
 
-    minio_client = get_minio_client()
-    bucket = os.environ.get("MINIO_BUCKET", "ig-saves")
-    ensure_bucket(minio_client, bucket)
     if not object_exists(minio_client, bucket, key):
         upload_bytes(
             minio_client, bucket, key, data,
@@ -196,20 +230,7 @@ def process_reel_job(conn, job: dict) -> str:
     else:
         print(f"  [reel {pk}] {key} already in storage, reusing")
 
-    # Clean up the JSON placeholder the thumbnail worker left behind.
-    if _is_placeholder_key(video_key):
-        try:
-            delete_object(minio_client, bucket, video_key)
-        except Exception as exc:
-            print(f"  [reel {pk}] placeholder cleanup failed (non-fatal): {exc}")
-
-    with conn.cursor() as cur:
-        cur.execute(
-            "UPDATE saved_posts SET storage_video_key = %s, storage_bucket = %s,"
-            " downloaded_at = now() WHERE pk = %s",
-            (key, bucket, pk),
-        )
-    conn.commit()
+    _finalize_reel_archive(conn, minio_client, bucket, pk, key, video_key)
     return "done"
 
 

@@ -131,7 +131,10 @@ class ProcessTests(unittest.TestCase):
         ), patch(
             "ingest_hub.media.reel_worker.ensure_bucket"
         ), patch(
-            "ingest_hub.media.reel_worker.object_exists", return_value=True
+            "ingest_hub.media.reel_worker.object_exists",
+            # Fast path probes .mov/.mp4/.webm (miss), then the post-download
+            # check for the true key hits.
+            side_effect=[False, False, False, True],
         ), patch(
             "ingest_hub.media.reel_worker.upload_bytes"
         ):
@@ -140,6 +143,35 @@ class ProcessTests(unittest.TestCase):
             )
         self.assertEqual(result, "done")
         self.assertEqual(dl.call_args_list[1].args[0], "http://cdn/new.mp4")
+
+    def test_existing_object_skips_download(self):
+        """Kill-window recovery: upload done, DB update missed.
+
+        The object is already in storage; the worker must reuse it without
+        re-downloading the video bytes.
+        """
+        conn, cur = _mock_conn(
+            fetchone_result=(1, "abc", 2, "http://cdn/v.mp4", None)
+        )
+        with patch(
+            "ingest_hub.media.reel_worker.download_video_public_first"
+        ) as dl, patch(
+            "ingest_hub.media.reel_worker.get_minio_client"
+        ), patch(
+            "ingest_hub.media.reel_worker.ensure_bucket"
+        ), patch(
+            "ingest_hub.media.reel_worker.object_exists", return_value=True
+        ), patch(
+            "ingest_hub.media.reel_worker.upload_bytes"
+        ) as upload:
+            result = reel_worker.process_reel_job(
+                conn, {"id": 1, "saved_post_pk": 1}
+            )
+        self.assertEqual(result, "done")
+        dl.assert_not_called()
+        upload.assert_not_called()
+        update_sql = cur.execute.call_args_list[-1].args[0]
+        self.assertIn("storage_video_key", update_sql)
 
 
 class VideoDownloadTests(unittest.TestCase):

@@ -7,6 +7,11 @@ Going forward, every change pushed to main adds an entry here.
 
 ## [Unreleased]
 
+### Fixed
+- The reel worker now probes storage for an existing video object *before*
+  downloading: if a previous run uploaded the video but was killed before the
+  DB update, the retry reuses the object instead of re-downloading it.
+
 ### Added
 - `backfill_reels.py --collection <name>`: only enqueue reels in the named
   collection (matched case-insensitively); combines with `--limit`. Unknown
