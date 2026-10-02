@@ -7,6 +7,11 @@ Going forward, every change pushed to main adds an entry here.
 
 ## [Unreleased]
 
+### Added
+- `backfill_reels.py --collection <name>`: only enqueue reels in the named
+  collection (matched case-insensitively); combines with `--limit`. Unknown
+  names print the available collections instead of failing.
+
 ### Changed
 - `INSTAGRAM_SESSION_ID` is now optional for the capture service: startup
   validation no longer requires it. Instagram lookup stays public-first and

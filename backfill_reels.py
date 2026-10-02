@@ -9,6 +9,7 @@ Usage:
     uv run backfill_reels.py --dry-run   # list reels that need work
     uv run backfill_reels.py             # enqueue them
     uv run backfill_reels.py --limit 10  # enqueue at most 10
+    uv run backfill_reels.py --collection "Cooking" --limit 100
 """
 import argparse
 import sys
@@ -21,24 +22,48 @@ from ingest_hub.db import get_conn
 from ingest_hub.media.reel_worker import enqueue_reel_job
 
 
-def find_reels_needing_video_backfill(conn, limit: int = 0) -> list[tuple]:
-    """Reels (media_type=2) without a real archived video file."""
+def find_reels_needing_video_backfill(
+    conn, limit: int = 0, collection_name: str | None = None
+) -> list[tuple]:
+    """Reels (media_type=2) without a real archived video file.
+
+    When collection_name is given, only reels in that collection (matched
+    case-insensitively) are returned.
+    """
+    params: list[object] = []
+    joins = ""
+    filters = ""
+    if collection_name:
+        joins = (
+            " JOIN saved_post_collections spc ON spc.post_pk = saved_posts.pk"
+            " JOIN collections c ON c.id = spc.collection_id"
+        )
+        filters = " AND lower(c.name) = lower(%s)"
+        params.append(collection_name)
     sql = (
         "SELECT pk, code, author_username, taken_at"
         " FROM saved_posts"
+        f"{joins}"
         " WHERE media_type = 2"
         " AND (storage_video_key IS NULL"
         "      OR storage_video_key LIKE '%%.placeholder.json')"
         " AND NOT media_skipped"
+        f"{filters}"
         " ORDER BY first_seen_at DESC"
     )
-    params: list[object] = []
     if limit > 0:
         sql += " LIMIT %s"
         params.append(limit)
     with conn.cursor() as cur:
         cur.execute(sql, params)
         return cur.fetchall()
+
+
+def list_collection_names(conn) -> list[str]:
+    """All collection names, for the not-found hint."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT name FROM collections ORDER BY name")
+        return [row[0] for row in cur.fetchall()]
 
 
 def main() -> None:
@@ -56,11 +81,29 @@ def main() -> None:
         default=0,
         help="Enqueue at most N reels (0 = no limit).",
     )
+    parser.add_argument(
+        "--collection",
+        type=str,
+        default=None,
+        help="Only reels in this collection (matched case-insensitively).",
+    )
     args = parser.parse_args()
 
     conn = get_conn()
     try:
-        reels = find_reels_needing_video_backfill(conn, limit=args.limit)
+        if args.collection:
+            names = list_collection_names(conn)
+            if not any(n.lower() == args.collection.lower() for n in names):
+                print(f"Collection '{args.collection}' not found.", file=sys.stderr)
+                if names:
+                    print("Available collections:", file=sys.stderr)
+                    for n in names:
+                        print(f"  {n}", file=sys.stderr)
+                return
+
+        reels = find_reels_needing_video_backfill(
+            conn, limit=args.limit, collection_name=args.collection
+        )
         if not reels:
             print("No reels need video backfill.")
             return

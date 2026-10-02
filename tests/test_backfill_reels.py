@@ -71,6 +71,50 @@ class FindReelsNeedingBackfillTests(unittest.TestCase):
         self.assertNotIn("LIMIT", sql)
         self.assertEqual(params, [])
 
+    def test_collection_filter_joins_and_matches_case_insensitively(self):
+        cur = FakeCursor(rows=[])
+        conn = FakeConn(cur)
+
+        backfill_reels.find_reels_needing_video_backfill(
+            conn, collection_name="Cooking"
+        )
+
+        sql, params = cur.statements[0]
+        self.assertIn("JOIN saved_post_collections", sql)
+        self.assertIn("JOIN collections", sql)
+        self.assertIn("lower(c.name) = lower(%s)", sql)
+        self.assertEqual(params, ["Cooking"])
+
+    def test_collection_and_limit_combine(self):
+        cur = FakeCursor(rows=[])
+        conn = FakeConn(cur)
+
+        backfill_reels.find_reels_needing_video_backfill(
+            conn, limit=100, collection_name="Cooking"
+        )
+
+        sql, params = cur.statements[0]
+        self.assertIn("lower(c.name) = lower(%s)", sql)
+        self.assertIn("LIMIT %s", sql)
+        self.assertEqual(params, ["Cooking", 100])
+
+    def test_no_collection_filter_by_default(self):
+        cur = FakeCursor(rows=[])
+        conn = FakeConn(cur)
+
+        backfill_reels.find_reels_needing_video_backfill(conn)
+
+        sql, _params = cur.statements[0]
+        self.assertNotIn("saved_post_collections", sql)
+
+    def test_list_collection_names(self):
+        cur = FakeCursor(rows=[("Inbox",), ("Cooking",)])
+        conn = FakeConn(cur)
+
+        names = backfill_reels.list_collection_names(conn)
+
+        self.assertEqual(names, ["Inbox", "Cooking"])
+
 
 if __name__ == "__main__":
     unittest.main()
