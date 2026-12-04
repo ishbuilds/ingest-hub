@@ -8,6 +8,11 @@ Going forward, every change pushed to main adds an entry here.
 ## [Unreleased]
 
 ### Fixed
+- `overnight_backfill.sh` now skips trailing pauses on partial/final batches,
+  stops Phase 2 immediately when `media_worker.py` makes no forward progress
+  (avoiding repeated 300s sleeps on no-op batches), lowers thumbnail batch
+  pause to `PAUSE_THUMBS=60` (only when images were uploaded), and adds
+  `RUN_SOCIAL`/`RUN_THUMBS`/`RUN_REELS`/`RUN_REINDEX` toggles.
 - `backfill_reels.py` now skips reels that already have an active, `skipped`,
   or `failed` row in `reel_jobs`, preventing dead/unavailable reels from being
   re-enqueued on every `--limit` batch and tripping the overnight circuit
