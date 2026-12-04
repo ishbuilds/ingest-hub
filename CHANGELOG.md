@@ -7,6 +7,12 @@ Going forward, every change pushed to main adds an entry here.
 
 ## [Unreleased]
 
+### Changed
+- Upgraded `instagrapi` from `2.18.16` to `3.2.25` (with `pillow` `13.0.0`) to
+  pick up the updated public GraphQL `doc_id` (`27830990013244856`), updated
+  `PolarisPostRootQuery` variables, and removal of the retired legacy
+  `query_hash` lookup.
+
 ### Added
 - `TELEGRAM_ALLOWED_CHAT_ID` now accepts several Telegram user/chat IDs
   separated by commas (e.g. `111,222`), so more than one account can use the
