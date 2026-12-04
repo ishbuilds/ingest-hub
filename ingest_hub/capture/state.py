@@ -10,7 +10,7 @@ from typing import Any
 from telegram import Update
 
 from ingest_hub.capture.config import (
-    TELEGRAM_ALLOWED_CHAT_ID,
+    TELEGRAM_ALLOWED_IDS,
     CAPTURE_HOST,
     CAPTURE_PORT,
 )
@@ -44,7 +44,7 @@ COLLECTION_CACHE_TTL = int(os.environ.get("COLLECTION_CACHE_TTL", "60"))
 def _authorized(update: Update) -> bool:
     chat_id = update.effective_chat.id if update.effective_chat else None
     user_id = update.effective_user.id if update.effective_user else None
-    allowed = chat_id == TELEGRAM_ALLOWED_CHAT_ID or user_id == TELEGRAM_ALLOWED_CHAT_ID
+    allowed = chat_id in TELEGRAM_ALLOWED_IDS or user_id in TELEGRAM_ALLOWED_IDS
     if not allowed:
         print("[telegram] ignored update from unauthorized chat/user", flush=True)
     return allowed

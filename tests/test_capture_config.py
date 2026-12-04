@@ -44,5 +44,28 @@ class ValidateTests(unittest.TestCase):
             config.validate()
 
 
+class AllowedIdsTests(unittest.TestCase):
+    def test_single_id_still_works(self):
+        config = _load_config(BASE_ENV)
+        self.assertEqual(config.TELEGRAM_ALLOWED_IDS, frozenset({123}))
+        config.validate()
+
+    def test_comma_separated_list(self):
+        config = _load_config({**BASE_ENV, "TELEGRAM_ALLOWED_CHAT_ID": "123, 456,-1009"})
+        self.assertEqual(config.TELEGRAM_ALLOWED_IDS, frozenset({123, 456, -1009}))
+        config.validate()
+
+    def test_invalid_entry_fails_validation(self):
+        config = _load_config({**BASE_ENV, "TELEGRAM_ALLOWED_CHAT_ID": "123,abc"})
+        self.assertEqual(config.TELEGRAM_ALLOWED_IDS, frozenset())
+        with self.assertRaises(SystemExit):
+            config.validate()
+
+    def test_only_separators_fails_validation(self):
+        config = _load_config({**BASE_ENV, "TELEGRAM_ALLOWED_CHAT_ID": " , "})
+        with self.assertRaises(SystemExit):
+            config.validate()
+
+
 if __name__ == "__main__":
     unittest.main()

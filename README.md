@@ -60,7 +60,7 @@ uv run python -m unittest discover -s tests -v
 All settings come from the environment. The groups that matter:
 
 - Database: `DATABASE_URL`, `DB_SSLMODE`.
-- Capture: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_ID`, `INGEST_TOKEN`, `CAPTURE_HOST`, `CAPTURE_PORT`.
+- Capture: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_ID` (one ID or a comma-separated list), `INGEST_TOKEN`, `CAPTURE_HOST`, `CAPTURE_PORT`.
 - Instagram fallback login: `INSTAGRAM_SESSION_ID`. Public lookup runs first; the session is used only when public lookup fails.
 - Classification: `LLM_PROVIDER` (`ollama`, `azure`, or `openai`) plus the matching provider variables.
 - Embeddings: `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `EMBEDDING_API_KEY`, `EMBEDDING_DIMENSIONS`. Your model must emit 1536-dimension vectors to match the `post_chunks.embedding` column. If you switch models, run `reindex.py` for a full rebuild.

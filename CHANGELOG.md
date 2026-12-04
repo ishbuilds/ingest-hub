@@ -7,6 +7,12 @@ Going forward, every change pushed to main adds an entry here.
 
 ## [Unreleased]
 
+### Added
+- `TELEGRAM_ALLOWED_CHAT_ID` now accepts several Telegram user/chat IDs
+  separated by commas (e.g. `111,222`), so more than one account can use the
+  capture bot. A single ID still works unchanged; an invalid entry fails
+  startup validation with a clear message.
+
 ### Fixed
 - The reel worker now probes storage for an existing video object *before*
   downloading: if a previous run uploaded the video but was killed before the
