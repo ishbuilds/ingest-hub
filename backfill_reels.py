@@ -6,9 +6,10 @@ placeholder left by the thumbnail worker get a pending reel_jobs row; the
 reel-worker drains the queue (same code path as new Telegram ingests).
 
 Usage:
-    uv run backfill_reels.py --dry-run   # list reels that need work
-    uv run backfill_reels.py             # enqueue them
-    uv run backfill_reels.py --limit 10  # enqueue at most 10
+    uv run backfill_reels.py --dry-run          # list reels that need work
+    uv run backfill_reels.py                    # enqueue them (skips prior failures)
+    uv run backfill_reels.py --limit 10         # enqueue at most 10
+    uv run backfill_reels.py --include-failed   # also retry previously failed reels
     uv run backfill_reels.py --collection "Cooking" --limit 100
 """
 import argparse
@@ -23,9 +24,17 @@ from ingest_hub.media.reel_worker import enqueue_reel_job
 
 
 def find_reels_needing_video_backfill(
-    conn, limit: int = 0, collection_name: str | None = None
+    conn,
+    limit: int = 0,
+    collection_name: str | None = None,
+    include_failed: bool = False,
 ) -> list[tuple]:
     """Reels (media_type=2) without a real archived video file.
+
+    Excludes reels that already have an active ('pending'/'processing'),
+    'skipped', or (unless ``include_failed`` is True) 'failed' row in
+    ``reel_jobs`` so permanently unavailable posts do not block ``--limit``
+    batches from reaching older reels.
 
     When collection_name is given, only reels in that collection (matched
     case-insensitively) are returned.
@@ -40,6 +49,11 @@ def find_reels_needing_video_backfill(
         )
         filters = " AND lower(c.name) = lower(%s)"
         params.append(collection_name)
+    excluded_statuses = (
+        "('pending', 'processing', 'skipped')"
+        if include_failed
+        else "('pending', 'processing', 'failed', 'skipped')"
+    )
     sql = (
         "SELECT pk, code, author_username, taken_at"
         " FROM saved_posts"
@@ -48,6 +62,11 @@ def find_reels_needing_video_backfill(
         " AND (storage_video_key IS NULL"
         "      OR storage_video_key LIKE '%%.placeholder.json')"
         " AND NOT media_skipped"
+        " AND NOT EXISTS ("
+        "     SELECT 1 FROM reel_jobs rj"
+        "      WHERE rj.saved_post_pk = saved_posts.pk"
+        f"       AND rj.status IN {excluded_statuses}"
+        " )"
         f"{filters}"
         " ORDER BY first_seen_at DESC"
     )
@@ -87,6 +106,11 @@ def main() -> None:
         default=None,
         help="Only reels in this collection (matched case-insensitively).",
     )
+    parser.add_argument(
+        "--include-failed",
+        action="store_true",
+        help="Also re-enqueue reels that previously failed in reel_jobs.",
+    )
     args = parser.parse_args()
 
     conn = get_conn()
@@ -102,7 +126,10 @@ def main() -> None:
                 return
 
         reels = find_reels_needing_video_backfill(
-            conn, limit=args.limit, collection_name=args.collection
+            conn,
+            limit=args.limit,
+            collection_name=args.collection,
+            include_failed=args.include_failed,
         )
         if not reels:
             print("No reels need video backfill.")

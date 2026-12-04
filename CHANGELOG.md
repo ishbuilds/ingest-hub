@@ -7,6 +7,12 @@ Going forward, every change pushed to main adds an entry here.
 
 ## [Unreleased]
 
+### Fixed
+- `backfill_reels.py` now skips reels that already have an active, `skipped`,
+  or `failed` row in `reel_jobs`, preventing dead/unavailable reels from being
+  re-enqueued on every `--limit` batch and tripping the overnight circuit
+  breaker. Pass `--include-failed` to explicitly retry prior failures.
+
 ### Added
 - `overnight_backfill.sh`: paced, resumable overnight batch runner for the NAS
   Docker Compose stack covering X/Threads images, Instagram thumbnails, Reel

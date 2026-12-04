@@ -107,6 +107,32 @@ class FindReelsNeedingBackfillTests(unittest.TestCase):
         sql, _params = cur.statements[0]
         self.assertNotIn("saved_post_collections", sql)
 
+    def test_excludes_failed_active_and_skipped_jobs_by_default(self):
+        cur = FakeCursor(rows=[])
+        conn = FakeConn(cur)
+
+        backfill_reels.find_reels_needing_video_backfill(conn)
+
+        sql, params = cur.statements[0]
+        self.assertIn("NOT EXISTS", sql)
+        self.assertIn("FROM reel_jobs rj", sql)
+        self.assertIn("('pending', 'processing', 'failed', 'skipped')", sql)
+        self.assertEqual(params, [])
+
+    def test_include_failed_retries_failed_but_skips_active_and_skipped(self):
+        cur = FakeCursor(rows=[])
+        conn = FakeConn(cur)
+
+        backfill_reels.find_reels_needing_video_backfill(
+            conn, limit=20, include_failed=True
+        )
+
+        sql, params = cur.statements[0]
+        self.assertIn("NOT EXISTS", sql)
+        self.assertIn("('pending', 'processing', 'skipped')", sql)
+        self.assertNotIn("'failed'", sql)
+        self.assertEqual(params, [20])
+
     def test_list_collection_names(self):
         cur = FakeCursor(rows=[("Inbox",), ("Cooking",)])
         conn = FakeConn(cur)
